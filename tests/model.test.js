@@ -7,7 +7,7 @@ const vm = require("node:vm")
 // source after removing only that directive, without adding test-only exports.
 const source = fs.readFileSync(path.join(__dirname, "..", "Model.js"), "utf8")
 const model = vm.runInNewContext(source.replace(/^\.pragma library\s*\n/, "") +
-  "\n({ buildSnapshot, lightSample, historySlots, pushHistory, formatLoad, formatSwap, buildGpuSnapshot, sampleState, topProcesses, gpuNote, gpuPairs, gpuName, gpuTooltip, keepGpuNames, orderGpus, status })")
+  "\n({ buildSnapshot, lightSample, groupProcesses, historySlots, pushHistory, formatLoad, formatSwap, buildGpuSnapshot, sampleState, topProcesses, gpuNote, gpuPairs, gpuName, gpuTooltip, keepGpuNames, orderGpus, status })")
 
 function sample(total, idle, uptime, processes = [], diskRead = 0) {
   return [
@@ -214,5 +214,16 @@ assert.deepEqual(Array.from(model.historySlots(history, 61000, 60000, 6)),
 history = model.pushHistory(history, 90000, 5, 70000)
 assert.equal(history[0].t, 41000, "readings older than the window are dropped")
 assert.deepEqual(Array.from(model.historySlots([], 1000, 60000, 3)), [null, null, null])
+
+// Processes with the same name fold into one application row.
+const row = (pid, name, cpu, mem) => ({ pid, name, cpu, cpuTopPercent: cpu, cpuTotalPercent: cpu / 4,
+  cpuEquivalent: cpu / 100, memoryBytes: mem, memoryPercent: mem / 100 })
+const grouped = model.groupProcesses([row(10, "Web", 20, 100), row(11, "shell", 5, 50), row(12, "Web", 30, 300)])
+assert.equal(grouped.length, 2)
+assert.deepEqual([grouped[0].name, grouped[0].count, grouped[0].cpuTopPercent, grouped[0].memoryBytes, grouped[0].pid],
+  ["Web", 2, 50, 400, 12], "a group adds up its processes and keeps its largest PID")
+assert.equal(grouped[1].count, 1)
+assert.equal(model.topProcesses(grouped, "cpu", 1)[0].name, "Web", "groups are ranked by their total")
+assert.equal(grouped[0].largestBytes, undefined)
 
 console.log("Model tests passed")

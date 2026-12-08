@@ -21,7 +21,8 @@ and uses Linux `/proc` and `/sys` interfaces directly where practical.
 - NVIDIA utilization, VRAM and temperature through `nvidia-smi`
 - AMD utilization, VRAM and temperature through the kernel's `amdgpu` interfaces
 - Activity from visible DRM clients on Intel and other GPUs when the driver exposes it
-- Top five processes by CPU or memory
+- Top five applications by CPU or memory, with processes of the same name added
+  together and the app's name and icon when it has a desktop entry
 - Process CPU shown as both total system share and logical-CPU equivalents (`CPU×`)
 - Keyboard and mouse navigation, with refresh and `btop` as quick actions in the
   panel header, as Omarchy's own panels place theirs

@@ -488,3 +488,33 @@ function pushHistory(history, t, value, windowMs) {
   kept.push({ t: t, value: value })
   return kept
 }
+
+// Folds processes with the same name into one row per application: a browser's
+// tabs or an app's helpers add up instead of filling the list. The row keeps
+// the PID of its largest process, and how many it stands for.
+function groupProcesses(rows) {
+  var groups = {}
+  var order = []
+  for (var i = 0; i < (rows || []).length; i++) {
+    var row = rows[i]
+    var group = groups[row.name]
+    if (!group) {
+      group = groups[row.name] = Object.assign({}, row, { count: 0, cpu: 0, cpuTopPercent: 0,
+        cpuTotalPercent: 0, cpuEquivalent: 0, memoryBytes: 0, memoryPercent: 0, largestBytes: -1 })
+      order.push(row.name)
+    }
+    group.count++
+    group.cpu += row.cpu
+    group.cpuTopPercent += row.cpuTopPercent
+    group.cpuTotalPercent += row.cpuTotalPercent
+    group.cpuEquivalent += row.cpuEquivalent
+    group.memoryBytes += row.memoryBytes
+    group.memoryPercent += row.memoryPercent
+    if (row.memoryBytes > group.largestBytes) { group.largestBytes = row.memoryBytes; group.pid = row.pid }
+  }
+  return order.map(function(name) {
+    var group = groups[name]
+    delete group.largestBytes
+    return group
+  })
+}

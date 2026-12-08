@@ -10,6 +10,11 @@ assert.match(panel, /trailingControl:\s*Component\s*\{/, 'the hero carries the q
 assert.equal((panel.match(/^\s*PanelActionButton\s*\{/gm) || []).length, 2, 'refresh and btop are hero icons')
 assert.doesNotMatch(panel, /BorderSurface|MetricCard/, 'readings are flat sections, not bordered cards')
 assert.doesNotMatch(panel, /"action"/, 'the bottom action row is gone from the cursor order')
+assert.match(panel, /Model\.topProcesses\(Model\.groupProcesses\(snapshot\.processes\)/,
+  'the list shows one row per application')
+assert.match(panel, /DesktopEntries\.heuristicLookup\(process\.name\)/, 'rows use the app name and icon when known')
+assert.equal((panel.match(/text: (appEntry && appEntry\.name|process\.count)[^\n]*\n\s*textFormat: Text\.PlainText/g) || []).length, 2,
+  'process and app names are plain text')
 assert.match(panel, /Commons\.Color\.warning/, 'a warning is drawn in the theme warning colour, not as critical')
 
 const pick = name => panel.match(new RegExp(`^  function ${name}\\([^]*?^  }`, 'm'))[0]

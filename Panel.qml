@@ -67,7 +67,7 @@ Panel {
   // A retained system snapshot is useful for gauges, but an exited process
   // must never look like a live row after collection stalls or fails.
   readonly property var topProcesses: sampleState === "current"
-    ? Model.topProcesses(snapshot.processes, sortMode, 5) : []
+    ? Model.topProcesses(Model.groupProcesses(snapshot.processes), sortMode, 5) : []
   readonly property bool alarming: health.level > 0
   readonly property string heroMetaText: sampleState === "error" ? "Data unavailable"
     : sampleState === "stale" ? "Reading out of date"
@@ -779,7 +779,28 @@ Panel {
       onClicked: if (parent.actionAvailable) parent.activated()
     }
 
+    // The application a process belongs to, as the dock finds one for a
+    // window: its name and icon replace the bare process name when known.
+    readonly property var appEntry: typeof DesktopEntries !== "undefined" && DesktopEntries.heuristicLookup
+      ? DesktopEntries.heuristicLookup(process.name) : null
+    readonly property string appIcon: appEntry && appEntry.icon ? Quickshell.iconPath(String(appEntry.icon), true) : ""
+
+    Image {
+      visible: parent.appIcon !== "" && status === Image.Ready
+      anchors.left: parent.left
+      anchors.leftMargin: Style.space(9)
+      anchors.verticalCenter: parent.verticalCenter
+      width: Style.space(20)
+      height: width
+      sourceSize.width: width * 2
+      sourceSize.height: height * 2
+      fillMode: Image.PreserveAspectFit
+      asynchronous: true
+      source: parent.appIcon
+    }
+
     Text {
+      visible: parent.appIcon === ""
       anchors.left: parent.left
       anchors.leftMargin: Style.space(9)
       anchors.verticalCenter: parent.verticalCenter
@@ -801,7 +822,7 @@ Panel {
 
       Text {
         width: parent.width
-        text: process.name
+        text: appEntry && appEntry.name ? String(appEntry.name) : process.name
         textFormat: Text.PlainText
         color: root.foreground
         font.family: root.fontFamily
@@ -810,7 +831,8 @@ Panel {
         elide: Text.ElideRight
       }
       Text {
-        text: "PID " + process.pid
+        text: process.count > 1 ? process.count + " processes" : "PID " + process.pid
+        textFormat: Text.PlainText
         color: Qt.darker(root.foreground, 1.45)
         font.family: root.fontFamily
         font.pixelSize: Style.font.caption
