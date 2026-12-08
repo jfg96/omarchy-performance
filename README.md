@@ -13,7 +13,8 @@ and uses Linux `/proc` and `/sys` interfaces directly where practical.
 
 - Global CPU usage and logical CPU count
 - CPU package temperature when exposed through `hwmon`
-- Used/total memory based on `MemAvailable`
+- Used/total memory based on `MemAvailable`, page cache and swap in use
+- 1-, 5- and 15-minute load averages
 - Root filesystem percentage and used/total capacity, plus block-device
   read/write activity
 - NVIDIA, AMD and Intel GPU discovery, including systems with multiple GPUs

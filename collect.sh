@@ -30,12 +30,21 @@ fi
 
 mem_total=0
 mem_available=0
+mem_cached=0
+swap_total=0
+swap_free=0
 while read -r key value _unit; do
   case "$key" in
     MemTotal:) mem_total=$value ;;
     MemAvailable:) mem_available=$value ;;
+    Cached:) mem_cached=$value ;;
+    SwapTotal:) swap_total=$value ;;
+    SwapFree:) swap_free=$value ;;
   esac
 done < /proc/meminfo
+
+load_1=- load_5=- load_15=-
+[[ -r /proc/loadavg ]] && read -r load_1 load_5 load_15 _load_rest < /proc/loadavg
 
 read -r uptime_seconds _uptime_idle < /proc/uptime
 page_size=$(getconf PAGESIZE 2>/dev/null || printf '4096')
@@ -82,6 +91,8 @@ fi
 printf 'SYSTEM\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
   "$cpu_total" "$cpu_idle" "${mem_total:-0}" "${mem_available:-0}" \
   "$uptime_seconds" "$temp_milli" "$cpu_count" "$page_size"
+printf 'MEMX\t%s\t%s\t%s\n' "$mem_cached" "$swap_total" "$swap_free"
+printf 'LOAD\t%s\t%s\t%s\n' "$load_1" "$load_5" "$load_15"
 
 disk_mount="/"
 disk_total=0

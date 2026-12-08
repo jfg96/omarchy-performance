@@ -6,6 +6,8 @@
   `/proc`, the CPU temperature sensor and the root disk's counters itself, and
   runs the collector once a minute instead of every 8 seconds. Processes are
   read only by the full collector.
+- Show the page cache and swap in use under memory, and the 1-, 5- and
+  15-minute load averages under CPU. A machine without swap says **None**.
 - Collect once per session instead of once per monitor. Every bar shares the
   same readings, the `oma.performance` IPC target is registered once, and the
   faster sampling continues while a panel is open on any monitor.

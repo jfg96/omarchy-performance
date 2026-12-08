@@ -7,7 +7,7 @@ const vm = require("node:vm")
 // source after removing only that directive, without adding test-only exports.
 const source = fs.readFileSync(path.join(__dirname, "..", "Model.js"), "utf8")
 const model = vm.runInNewContext(source.replace(/^\.pragma library\s*\n/, "") +
-  "\n({ buildSnapshot, lightSample, buildGpuSnapshot, sampleState, topProcesses, gpuNote, gpuPairs, gpuName, gpuTooltip, keepGpuNames, orderGpus, status })")
+  "\n({ buildSnapshot, lightSample, formatLoad, formatSwap, buildGpuSnapshot, sampleState, topProcesses, gpuNote, gpuPairs, gpuName, gpuTooltip, keepGpuNames, orderGpus, status })")
 
 function sample(total, idle, uptime, processes = [], diskRead = 0) {
   return [
@@ -170,13 +170,26 @@ assert.equal(removed.gpus[0].usage, null, "disappeared and new clients provide n
 
 // A closed panel reads /proc itself between full samples.
 const stat = "cpu  100 5 50 800 20 3 2 1 0 0\ncpu0 50 2 25 400 10 1 1 0 0 0\ncpu1 50 3 25 400 10 2 1 1 0 0\nintr 1"
-const meminfo = "MemTotal:       1000 kB\nMemFree:         100 kB\nMemAvailable:    600 kB\n"
+const meminfo = "MemTotal:       1000 kB\nMemFree:         100 kB\nMemAvailable:    600 kB\nCached:          300 kB\nSwapTotal:       400 kB\nSwapFree:        100 kB\n"
 const cache = { pageSize: 4096, disk: { mount: "/", total: 10000, used: 2000, available: 8000, readSectors: 70, writeSectors: 80 } }
 const light = model.lightSample(stat, meminfo, "500.25 900.00\n", "51000\n",
-  "1 2 300 4 5 6 400 8 9 10 11", cache)
-assert.equal(light, "SYSTEM\t981\t820\t1000\t600\t500.25\t51000\t2\t4096\nDISK\t/\t10000\t2000\t8000\t300\t400")
-assert.ok(model.buildSnapshot(light, null), "a light sample is a valid system sample")
-assert.match(model.lightSample(stat, meminfo, "1", "", "", cache), /\t0\t2\t4096\nDISK\t\/\t10000\t2000\t8000\t70\t80$/,
+  "1 2 300 4 5 6 400 8 9 10 11", cache, "0.52 0.60 0.71 2/900 1234\n")
+assert.equal(light, "SYSTEM\t981\t820\t1000\t600\t500.25\t51000\t2\t4096\nMEMX\t300\t400\t100" +
+  "\nLOAD\t0.52\t0.60\t0.71\nDISK\t/\t10000\t2000\t8000\t300\t400")
+const lightSnapshot = model.buildSnapshot(light, null)
+assert.ok(lightSnapshot, "a light sample is a valid system sample")
+assert.equal(lightSnapshot.cachedBytes, 300 * 1024)
+assert.equal(lightSnapshot.swapUsedBytes, 300 * 1024)
+assert.equal(lightSnapshot.swapTotalBytes, 400 * 1024)
+assert.equal(model.formatLoad(lightSnapshot.load), "0.52 0.60 0.71")
+assert.equal(model.formatLoad(null), "—")
+assert.equal(model.formatSwap(0, 0), "None", "a machine without swap says so")
+assert.equal(model.formatSwap(null, null), "—", "unread swap is unavailable, not none")
+assert.equal(model.formatSwap(512 * 1024 * 1024, 2 * 1024 * 1024 * 1024), "512 MiB / 2.0 GiB")
+const legacy = model.buildSnapshot(sample(1000, 700, 10), null)
+assert.equal(legacy.cachedBytes, null, "a sample without MEMX leaves cache unavailable")
+assert.equal(legacy.load, null)
+assert.match(model.lightSample(stat, meminfo, "1", "", "", cache), /\nDISK\t\/\t10000\t2000\t8000\t70\t80$/,
   "unreadable disk counters keep the full sample's instead of dropping to zero")
 assert.equal(model.lightSample(stat, meminfo, "1", "999999", "", null).split("\t")[6], "0",
   "an implausible temperature is unavailable, and no disk record is invented without capacity")

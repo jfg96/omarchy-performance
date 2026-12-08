@@ -318,7 +318,8 @@ Panel {
               pairs: root.hasSample ? [
                 { label: "Temperature", value: root.snapshot.temperature >= 0 ? Math.round(root.snapshot.temperature) + "°C" : "—",
                   level: root.health.cpuTemperatureCritical ? 2 : (root.health.cpuTemperatureWarning ? 1 : 0) },
-                { label: "Logical CPUs", value: String(root.snapshot.cpuCount || "—") }
+                { label: "Logical CPUs", value: String(root.snapshot.cpuCount || "—") },
+                { label: "Load", value: Model.formatLoad(root.snapshot.load) }
               ] : []
             }
 
@@ -331,7 +332,10 @@ Panel {
               note: root.hasSample ? "" : "Waiting for sample"
               pairs: root.hasSample ? [
                 { label: "Used", value: Model.formatBytes(root.snapshot.memoryUsedBytes) },
-                { label: "Total", value: Model.formatBytes(root.snapshot.memoryTotalBytes) }
+                { label: "Total", value: Model.formatBytes(root.snapshot.memoryTotalBytes) },
+                { label: "Cached", value: root.snapshot.cachedBytes !== null && root.snapshot.cachedBytes !== undefined
+                  ? Model.formatBytes(root.snapshot.cachedBytes) : "—" },
+                { label: "Swap", value: Model.formatSwap(root.snapshot.swapUsedBytes, root.snapshot.swapTotalBytes) }
               ] : []
             }
           }

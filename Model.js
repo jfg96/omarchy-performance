@@ -24,7 +24,7 @@ function clamp(value, low, high) {
 }
 
 function parse(raw) {
-  var result = { system: {}, disk: null, gpus: [], gpuClients: [], gpuScanned: false, processes: [], validSystem: false, full: false, paths: null }
+  var result = { system: {}, disk: null, gpus: [], gpuClients: [], gpuScanned: false, processes: [], validSystem: false, full: false, paths: null, memory: null, load: null }
   var gpuClientIndex = {}
   var lines = String(raw || "").split("\n")
   for (var i = 0; i < lines.length; i++) {
@@ -43,6 +43,11 @@ function parse(raw) {
         && isFinite(Number(parts[6]))
         && isFinite(Number(parts[7])) && Number(parts[7]) >= 1
         && isFinite(Number(parts[8])) && Number(parts[8]) >= 1
+    } else if (parts[0] === "MEMX" && parts.length >= 4) {
+      result.memory = { cachedKb: optionalNumber(parts[1]), swapTotalKb: optionalNumber(parts[2]), swapFreeKb: optionalNumber(parts[3]) }
+    } else if (parts[0] === "LOAD" && parts.length >= 4) {
+      var load = [optionalNumber(parts[1]), optionalNumber(parts[2]), optionalNumber(parts[3])]
+      result.load = load.indexOf(null) === -1 ? load : null
     } else if (parts[0] === "PATHS") {
       result.full = true
       result.paths = { temperature: parts[1] || "", blockStat: parts[2] || "" }
@@ -241,6 +246,11 @@ function buildSnapshot(raw, previous) {
     memoryTotalBytes: system.memTotalKb * 1024,
     memoryPercent: memoryPercent,
     cpuCount: system.cpuCount,
+    load: current.load,
+    cachedBytes: current.memory && current.memory.cachedKb !== null ? current.memory.cachedKb * 1024 : null,
+    swapTotalBytes: current.memory && current.memory.swapTotalKb !== null ? current.memory.swapTotalKb * 1024 : null,
+    swapUsedBytes: current.memory && current.memory.swapTotalKb !== null && current.memory.swapFreeKb !== null
+      ? Math.max(0, current.memory.swapTotalKb - current.memory.swapFreeKb) * 1024 : null,
     uptime: system.uptime,
     disk: current.disk,
     gpus: deriveGpus(current, previous, sampleSeconds),
@@ -259,7 +269,7 @@ function processBase(raw) {
 // Builds the collector's SYSTEM and DISK records from files the shell read
 // itself, so a closed panel samples without starting a process. Disk capacity
 // and the page size come from the last full sample; the rest is read now.
-function lightSample(stat, meminfo, uptime, temperature, blockStat, cached) {
+function lightSample(stat, meminfo, uptime, temperature, blockStat, cached, loadavg) {
   var total = 0, idle = 0, cpuCount = 0, found = false
   var statLines = String(stat || "").split("\n")
   for (var i = 0; i < statLines.length; i++) {
@@ -272,19 +282,25 @@ function lightSample(stat, meminfo, uptime, temperature, blockStat, cached) {
       cpuCount++
     }
   }
-  var memTotal = 0, memAvailable = 0
+  var memTotal = 0, memAvailable = 0, memCached = "-", swapTotal = "-", swapFree = "-"
   var memLines = String(meminfo || "").split("\n")
   for (var m = 0; m < memLines.length; m++) {
     var mem = memLines[m].trim().split(/\s+/)
     if (mem[0] === "MemTotal:") memTotal = number(mem[1])
     else if (mem[0] === "MemAvailable:") memAvailable = number(mem[1])
+    else if (mem[0] === "Cached:") memCached = number(mem[1])
+    else if (mem[0] === "SwapTotal:") swapTotal = number(mem[1])
+    else if (mem[0] === "SwapFree:") swapFree = number(mem[1])
   }
   if (!found || memTotal <= 0) return ""
   var up = number(String(uptime || "").trim().split(/\s+/)[0])
   var temp = Math.round(number(String(temperature || "").trim()))
   if (temp < 1000 || temp > 125000) temp = 0
   var lines = ["SYSTEM\t" + [total, idle, memTotal, memAvailable, up, temp,
-    Math.max(1, cpuCount), cached && cached.pageSize ? cached.pageSize : 4096].join("\t")]
+    Math.max(1, cpuCount), cached && cached.pageSize ? cached.pageSize : 4096].join("\t"),
+    "MEMX\t" + [memCached, swapTotal, swapFree].join("\t")]
+  var loads = String(loadavg || "").trim().split(/\s+/)
+  if (loads.length >= 3) lines.push("LOAD\t" + loads.slice(0, 3).join("\t"))
   if (cached && cached.disk) {
     // Without readable counters keep the full sample's, so neither this
     // sample nor the next full one reports a jump that never happened.
@@ -433,4 +449,17 @@ function status(cpu, memory, temperature, gpus, disk) {
     : health.cpuWarning || health.cpuTemperatureWarning || health.memoryWarning
       || health.gpuTemperatureWarning || health.storageWarning ? 1 : 0
   return health
+}
+
+// The 1-, 5- and 15-minute load averages, or a dash when unreadable.
+function formatLoad(load) {
+  if (!load || load.length < 3) return "—"
+  return load.slice(0, 3).map(function(value) { return Number(value).toFixed(2) }).join(" ")
+}
+
+// Swap in use against its size; a machine without swap says so.
+function formatSwap(used, total) {
+  if (total === null || total === undefined || used === null || used === undefined) return "—"
+  if (total <= 0) return "None"
+  return formatBytes(used) + " / " + formatBytes(total)
 }

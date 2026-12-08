@@ -28,7 +28,7 @@ const [, temperaturePath, blockStatPath] = paths.split("\t")
 const readOr = file => { try { return file ? fs.readFileSync(file, "utf8") : "" } catch (e) { return "" } }
 const light = model.lightSample(readOr("/proc/stat"), readOr("/proc/meminfo"), readOr("/proc/uptime"),
   readOr(temperaturePath), readOr(blockStatPath),
-  { pageSize: snapshot.raw.system.pageSize, disk: snapshot.raw.disk })
+  { pageSize: snapshot.raw.system.pageSize, disk: snapshot.raw.disk }, readOr("/proc/loadavg"))
 const lightSnapshot = model.buildSnapshot(light, snapshot.raw)
 assert.ok(lightSnapshot, "a light sample from the named files is valid")
 assert.equal(lightSnapshot.raw.full, false)
@@ -36,6 +36,10 @@ assert.equal(lightSnapshot.memoryTotalBytes, snapshot.memoryTotalBytes)
 assert.equal(lightSnapshot.raw.system.cpuCount, snapshot.raw.system.cpuCount)
 assert.equal(lightSnapshot.temperature >= 0, snapshot.temperature >= 0, "the light sample reads the same sensor")
 if (snapshot.disk) assert.equal(lightSnapshot.disk.total, snapshot.disk.total)
+assert.equal(lightSnapshot.swapTotalBytes, snapshot.swapTotalBytes, "both producers read the same swap size")
+assert.ok(snapshot.cachedBytes !== null && lightSnapshot.cachedBytes !== null)
+assert.equal(Array.isArray(snapshot.load) || snapshot.load === null, true)
+assert.equal(lightSnapshot.load === null, snapshot.load === null, "both producers read the load average")
 
 const fixture = fs.mkdtempSync(path.join(os.tmpdir(), "performance-system-only-"))
 try {

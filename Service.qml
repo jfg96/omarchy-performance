@@ -117,11 +117,12 @@ Item {
     statFile.reload()
     meminfoFile.reload()
     uptimeFile.reload()
+    loadavgFile.reload()
     if (temperatureFile.path !== "") temperatureFile.reload()
     if (blockStatFile.path !== "") blockStatFile.reload()
     var raw = Model.lightSample(statFile.text(), meminfoFile.text(), uptimeFile.text(),
       temperatureFile.path !== "" ? temperatureFile.text() : "",
-      blockStatFile.path !== "" ? blockStatFile.text() : "", lightCache)
+      blockStatFile.path !== "" ? blockStatFile.text() : "", lightCache, loadavgFile.text())
     if (raw === "" || !applySystemSample(raw)) systemError = "System files could not be read"
   }
 
@@ -339,6 +340,7 @@ Item {
   FileView { id: statFile; path: "/proc/stat"; blockAllReads: true; printErrors: false }
   FileView { id: meminfoFile; path: "/proc/meminfo"; blockAllReads: true; printErrors: false }
   FileView { id: uptimeFile; path: "/proc/uptime"; blockAllReads: true; printErrors: false }
+  FileView { id: loadavgFile; path: "/proc/loadavg"; blockAllReads: true; printErrors: false }
   FileView { id: temperatureFile; path: root.lightCache ? root.lightCache.temperaturePath : ""; blockAllReads: true; printErrors: false }
   FileView { id: blockStatFile; path: root.lightCache ? root.lightCache.blockStatPath : ""; blockAllReads: true; printErrors: false }
 
