@@ -13,6 +13,8 @@
 - List applications instead of single processes. Processes with the same name
   add up, so a browser's tabs or an app's helpers fill one row that says how
   many it stands for, with the app's name and icon when it has a desktop entry.
+- Declare the settings so Omarchy's bar editor shows them: sort order, how many
+  applications to list (3 to 10) and whether to add up processes by name.
 - Collect once per session instead of once per monitor. Every bar shares the
   same readings, the `oma.performance` IPC target is registered once, and the
   faster sampling continues while a panel is open on any monitor.

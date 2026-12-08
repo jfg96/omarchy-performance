@@ -67,7 +67,11 @@ Panel {
   // A retained system snapshot is useful for gauges, but an exited process
   // must never look like a live row after collection stalls or fails.
   readonly property var topProcesses: sampleState === "current"
-    ? Model.topProcesses(Model.groupProcesses(snapshot.processes), sortMode, 5) : []
+    ? Model.topProcesses(groupProcesses ? Model.groupProcesses(snapshot.processes) : snapshot.processes,
+      sortMode, processCount) : []
+  // From the bar entry's settings, which Omarchy's bar editor can change.
+  readonly property int processCount: Model.processCountSetting(setting("processCount", 5))
+  readonly property bool groupProcesses: setting("groupProcesses", true) !== false
   readonly property bool alarming: health.level > 0
   readonly property string heroMetaText: sampleState === "error" ? "Data unavailable"
     : sampleState === "stale" ? "Reading out of date"

@@ -7,7 +7,7 @@ const vm = require("node:vm")
 // source after removing only that directive, without adding test-only exports.
 const source = fs.readFileSync(path.join(__dirname, "..", "Model.js"), "utf8")
 const model = vm.runInNewContext(source.replace(/^\.pragma library\s*\n/, "") +
-  "\n({ buildSnapshot, lightSample, groupProcesses, historySlots, pushHistory, formatLoad, formatSwap, buildGpuSnapshot, sampleState, topProcesses, gpuNote, gpuPairs, gpuName, gpuTooltip, keepGpuNames, orderGpus, status })")
+  "\n({ buildSnapshot, lightSample, processCountSetting, groupProcesses, historySlots, pushHistory, formatLoad, formatSwap, buildGpuSnapshot, sampleState, topProcesses, gpuNote, gpuPairs, gpuName, gpuTooltip, keepGpuNames, orderGpus, status })")
 
 function sample(total, idle, uptime, processes = [], diskRead = 0) {
   return [
@@ -225,5 +225,8 @@ assert.deepEqual([grouped[0].name, grouped[0].count, grouped[0].cpuTopPercent, g
 assert.equal(grouped[1].count, 1)
 assert.equal(model.topProcesses(grouped, "cpu", 1)[0].name, "Web", "groups are ranked by their total")
 assert.equal(grouped[0].largestBytes, undefined)
+
+assert.deepEqual([5, "7", 1, 99, "x", null, 4.6].map(model.processCountSetting), [5, 7, 3, 10, 5, 3, 5],
+  "the list length is a whole number from 3 to 10")
 
 console.log("Model tests passed")

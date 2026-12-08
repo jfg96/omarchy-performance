@@ -55,6 +55,17 @@ updates and removal with `omarchy plugin update oma.performance` and
 The plugin lives entirely in the user's Omarchy configuration and does not modify
 `/usr/share/omarchy`.
 
+## Settings
+
+Omarchy's bar editor shows these, and `omarchy bar set oma.performance <key> <value>`
+changes them:
+
+| Key | Default | Meaning |
+|---|---|---|
+| `processSort` | `cpu` | Sort the list by `cpu` or `memory`; the panel's CPU/MEM switch saves it too |
+| `processCount` | `5` | Applications listed, from 3 to 10 |
+| `groupProcesses` | `true` | Add up processes with the same name; `false` lists single processes |
+
 ## CPU semantics
 
 Process CPU is displayed as `TOTAL | CPU×`:

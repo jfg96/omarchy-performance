@@ -518,3 +518,10 @@ function groupProcesses(rows) {
     return group
   })
 }
+
+// How many applications the list shows: a whole number from 3 to 10, five by
+// default, whatever a hand-edited entry says.
+function processCountSetting(value) {
+  var count = Math.round(Number(value))
+  return isFinite(count) ? clamp(count, 3, 10) : 5
+}

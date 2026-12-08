@@ -11,6 +11,14 @@ const service = read('Service.qml')
 assert.deepEqual(manifest.kinds, ['service', 'bar-widget'])
 assert.equal(manifest.entryPoints.service, 'Service.qml')
 assert.equal(manifest.entryPoints.barWidget, 'Panel.qml')
+// Settings Omarchy's bar editor shows, with defaults the panel also uses.
+const schema = Object.fromEntries(manifest.barWidget.schema.map(entry => [entry.key, entry]))
+assert.deepEqual(Object.keys(schema).sort(), ['groupProcesses', 'processCount', 'processSort'])
+for (const [key, value] of Object.entries(manifest.barWidget.defaults))
+  assert.equal(schema[key].defaultValue, value, `${key} has one default`)
+assert.deepEqual(schema.processSort.options, ['cpu', 'memory'])
+assert.match(panel, /setting\("processCount", 5\)/)
+assert.match(panel, /setting\("groupProcesses", true\)/)
 
 // Collectors, timers and the IPC target exist once, in the service.
 assert.doesNotMatch(panel, /^\s*(Process|IpcHandler|StdioCollector)\s*\{/m,
