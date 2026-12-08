@@ -26,3 +26,5 @@ jobs:
         run: node tests/gpu.test.js
       - name: Test GPU lifecycle
         run: node tests/gpu-lifecycle.test.js
+      - name: Test service and per-monitor views
+        run: node tests/service.test.js

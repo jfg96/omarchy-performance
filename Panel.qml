@@ -1,7 +1,6 @@
 import QtQuick
 import QtQuick.Layouts
 import Quickshell
-import Quickshell.Io
 import qs.Ui
 import qs.Commons
 import qs.Commons as Commons
@@ -10,46 +9,32 @@ import "Model.js" as Model
 Panel {
   id: root
   moduleName: "oma.performance"
-  ipcTarget: "oma.performance"
+  // The `oma.performance` IPC target belongs to the service, which exists
+  // once. A widget registering it would register it once per monitor.
+  manageIpc: false
 
   // The host may replace moduleName with an instance id. Keep the manifest id
-  // stable for registry lookups and filesystem paths.
+  // stable for registry lookups.
   readonly property string manifestPluginId: "oma.performance"
-  readonly property var manifestMetadata: bar && bar.shell && bar.shell.barWidgetRegistry
-    ? bar.shell.barWidgetRegistry.metadataFor(manifestPluginId)
+
+  // The bar builds one of these per monitor, so this file owns no collector,
+  // no sample and no IPC target. All of that lives in the `service` entry
+  // point, which the shell loads exactly once; everything below is a view onto
+  // it plus this popup's own cursor and sort order. See Service.qml.
+  readonly property var engine: bar && bar.shell && typeof bar.shell.serviceFor === "function"
+    ? bar.shell.serviceFor(manifestPluginId)
     : null
-  readonly property string metadataSourceDir: manifestMetadata
-    ? String(manifestMetadata.sourceDir || "")
-    : ""
-  readonly property string pluginDir: metadataSourceDir !== ""
-    ? metadataSourceDir
-    : (Quickshell.env("HOME") || "") + "/.config/omarchy/plugins/" + manifestPluginId
+
   readonly property color foreground: bar ? bar.foreground : Commons.Color.foreground
   readonly property color urgent: bar ? bar.urgent : Commons.Color.urgent
   readonly property string fontFamily: bar ? bar.fontFamily : Style.font.family
 
-  property var previousSystemRaw: null
-  property var previousGpuActivityRaw: null
-  property var gpuActivity: []
-  property real lastGpuActivityAt: 0
-  property string gpuActivityError: ""
-  property bool gpuActivityWarming: true
-  property real lastSystemSampleAt: 0
-  property real lastGpuSampleAt: 0
-  property real nowMs: Date.now()
-  property string systemError: ""
-  property string gpuError: ""
-  property bool systemRefreshPending: false
-  property bool btopAvailable: false
-  property var snapshot: ({
-    cpu: 0, temperature: -1, memoryUsedBytes: 0, memoryTotalBytes: 0,
-    memoryPercent: 0, uptime: 0, disk: null, gpus: [], gpuScanned: false, processes: []
-  })
   property string sortMode: String(setting("processSort", "cpu")) === "memory" ? "memory" : "cpu"
   property bool cursorActive: false
   property string focusSection: "sort"
   property int selectedIndex: 0
   property int performancePhraseIndex: 0
+  property bool viewRegistered: false
 
   readonly property var performancePhrases: [
     "Crunching numbers",
@@ -62,18 +47,22 @@ Panel {
     "Keeping score"
   ]
 
-  readonly property int systemIntervalMs: opened ? 1500 : 8000
-  readonly property int gpuIntervalMs: 4000
-  readonly property string sampleState: Model.sampleState(lastSystemSampleAt, nowMs, systemIntervalMs, systemError !== "")
-  readonly property string gpuSampleState: Model.sampleState(lastGpuSampleAt, nowMs, gpuIntervalMs, gpuError !== "")
-  readonly property string gpuActivityState: Model.sampleState(lastGpuActivityAt, nowMs, gpuIntervalMs, gpuActivityError !== "")
-  readonly property var displayGpus: Model.mergeGpuActivity(snapshot.gpus, gpuActivity,
-    gpuActivityState, gpuActivityWarming && gpuActivityError === "")
-  readonly property bool gpuCurrent: gpuSampleState === "current"
-  readonly property var health: Model.status(snapshot.cpu, snapshot.memoryPercent, snapshot.temperature,
-    gpuCurrent ? snapshot.gpus : [], snapshot.disk)
-  readonly property bool hasSample: lastSystemSampleAt > 0
-  readonly property string sampleNotice: (hasSample ? "Last sample " + Math.max(0, Math.floor((nowMs - lastSystemSampleAt) / 1000)) + "s ago" : "")
+  // Engine state, read under the names the popup already used. A view with no
+  // engine reports it as unavailable rather than as an idle machine.
+  readonly property var snapshot: engine ? engine.snapshot : ({
+    cpu: 0, temperature: -1, memoryUsedBytes: 0, memoryTotalBytes: 0,
+    memoryPercent: 0, uptime: 0, disk: null, gpus: [], gpuScanned: false, processes: []
+  })
+  readonly property string systemError: engine ? engine.systemError : "Performance service is not loaded"
+  readonly property string gpuError: engine ? engine.gpuError : ""
+  readonly property bool btopAvailable: engine ? engine.btopAvailable : false
+  readonly property string sampleState: engine ? engine.sampleState : "error"
+  readonly property string gpuSampleState: engine ? engine.gpuSampleState : "error"
+  readonly property var displayGpus: engine ? engine.displayGpus : []
+  readonly property bool gpuCurrent: engine ? engine.gpuCurrent : false
+  readonly property var health: engine ? engine.health : Model.status(0, 0, -1, [], null)
+  readonly property bool hasSample: engine ? engine.hasSample : false
+  readonly property string sampleNotice: (hasSample ? "Last sample " + Math.max(0, Math.floor((engine.nowMs - engine.lastSystemSampleAt) / 1000)) + "s ago" : "")
     + (systemError !== "" ? (hasSample ? " · " : "") + systemError : "")
   // A retained system snapshot is useful for gauges, but an exited process
   // must never look like a live row after collection stalls or fails.
@@ -89,87 +78,21 @@ Panel {
   implicitWidth: button.implicitWidth
   implicitHeight: button.implicitHeight
 
-  function refreshSystem() {
-    if (systemCollector.running) { systemRefreshPending = true; return }
-    systemCollector.running = true
-  }
+  onTopProcessesChanged: if (selectedIndex >= topProcesses.length) selectedIndex = Math.max(0, topProcesses.length - 1)
 
-  function refreshGpu() {
-    if (!opened) return
-    if (!gpuCollector.running) gpuCollector.running = true
-    refreshGpuActivity()
+  // Fast sampling follows the popup and there is one popup per monitor, so
+  // the engine counts open views instead of tracking a single flag.
+  function syncOpenState() {
+    if (!engine || opened === viewRegistered) return
+    viewRegistered = opened
+    if (opened) engine.viewOpened()
+    else engine.viewClosed()
   }
+  onEngineChanged: { viewRegistered = false; syncOpenState() }
+  Component.onCompleted: syncOpenState()
+  Component.onDestruction: if (engine && viewRegistered) engine.viewClosed()
 
-  function refreshGpuActivity() {
-    if (!opened || gpuActivityCollector.running || gpuWarmupTimer.running) return
-    if (lastGpuActivityAt > 0 && Date.now() - lastGpuActivityAt > gpuIntervalMs * 3) {
-      previousGpuActivityRaw = null
-      gpuActivity = []
-      gpuActivityWarming = true
-    }
-    gpuActivityCollector.running = true
-  }
-
-  function failGpuActivity(message) {
-    gpuActivityError = message
-    previousGpuActivityRaw = null
-    gpuActivityWarming = false
-    gpuWarmupTimer.stop()
-  }
-
-  function applyGpuActivitySample(raw) {
-    var sampledAt = Date.now()
-    var first = previousGpuActivityRaw === null
-    var elapsed = first ? 0 : (sampledAt - lastGpuActivityAt) / 1000
-    var next = Model.buildGpuActivitySnapshot(raw, previousGpuActivityRaw, elapsed)
-    if (!next) return false
-    previousGpuActivityRaw = next.raw
-    gpuActivity = next.gpus
-    lastGpuActivityAt = sampledAt
-    nowMs = sampledAt
-    gpuActivityError = ""
-    gpuActivityWarming = first && next.raw.gpuClients.length > 0
-    if (opened && gpuActivityWarming) gpuWarmupTimer.restart()
-    return true
-  }
-
-  function refresh() {
-    refreshSystem()
-    refreshGpu()
-  }
-
-  function applySystemSample(raw) {
-    var next = Model.buildSnapshot(raw, previousSystemRaw)
-    if (!next) {
-      systemError = "System collector returned an invalid sample"
-      return false
-    }
-    previousSystemRaw = next.raw
-    next.gpus = snapshot.gpus
-    next.gpuScanned = snapshot.gpuScanned
-    snapshot = next
-    lastSystemSampleAt = Date.now()
-    nowMs = lastSystemSampleAt
-    systemError = ""
-    if (selectedIndex >= topProcesses.length) selectedIndex = Math.max(0, topProcesses.length - 1)
-    return true
-  }
-
-  function applyGpuSample(raw) {
-    var sampledAt = Date.now()
-    var next = Model.buildGpuSnapshot(raw, null, 0)
-    if (!next) {
-      gpuError = "GPU collector returned an invalid sample"
-      return false
-    }
-    snapshot = Object.assign({}, snapshot, {
-      gpus: Model.keepGpuNames(next.gpus, snapshot.gpus), gpuScanned: next.gpuScanned
-    })
-    lastGpuSampleAt = sampledAt
-    nowMs = sampledAt
-    gpuError = ""
-    return true
-  }
+  function refresh() { if (engine) engine.refresh() }
 
   function selectSort(mode) {
     if (mode !== "cpu" && mode !== "memory") return
@@ -209,134 +132,6 @@ Panel {
     else if (btopAvailable && (focusSection === "action" || focusSection === "process")) openBtop()
   }
 
-  Process {
-    command: ["bash", "-c", "command -v btop >/dev/null && command -v omarchy-launch-or-focus-tui >/dev/null"]
-    running: true
-    onExited: function(code) { root.btopAvailable = code === 0 }
-  }
-
-  Process {
-    id: systemCollector
-    property bool launched: false
-    property bool outputReady: false
-    property string outputText: ""
-    property int runId: 0
-    command: [root.pluginDir + "/collect.sh"]
-    running: false
-    onStarted: launched = true
-    onRunningChanged: {
-      if (running) { launched = false; outputReady = false; outputText = ""; runId++; return }
-      if (!launched) root.systemError = "System collector could not start"
-    }
-    onExited: function(code) {
-      var finishedRun = runId
-      Qt.callLater(function() {
-        if (finishedRun !== systemCollector.runId) return
-        if (code !== 0) root.systemError = "System collector exited with code " + code
-        else if (!systemCollector.outputReady || !root.applySystemSample(systemCollector.outputText))
-          root.systemError = "System collector returned no valid sample"
-        if (root.systemRefreshPending) {
-          root.systemRefreshPending = false
-          root.refreshSystem()
-        }
-      })
-    }
-    stdout: StdioCollector {
-      waitForEnd: true
-      onStreamFinished: { systemCollector.outputText = text; systemCollector.outputReady = true }
-    }
-  }
-
-  Process {
-    id: gpuCollector
-    property bool launched: false
-    property bool outputReady: false
-    property string outputText: ""
-    property int runId: 0
-    // Device telemetry is independent of the DRM activity timeout.
-    command: ["timeout", "--signal=TERM", "--kill-after=1s", "2s", root.pluginDir + "/collect-gpu.sh"]
-    running: false
-    onStarted: launched = true
-    onRunningChanged: {
-      if (running) { launched = false; outputReady = false; outputText = ""; runId++; return }
-      if (!launched) root.gpuError = "GPU collector could not start"
-    }
-    onExited: function(code) {
-      var finishedRun = runId
-      Qt.callLater(function() {
-        if (finishedRun !== gpuCollector.runId) return
-        if (code === 124) root.gpuError = "GPU sample timed out"
-        else if (code !== 0) root.gpuError = "GPU collector exited with code " + code
-        else if (!gpuCollector.outputReady || !root.applyGpuSample(gpuCollector.outputText))
-          root.gpuError = "GPU collector returned no valid sample"
-      })
-    }
-    stdout: StdioCollector {
-      waitForEnd: true
-      onStreamFinished: { gpuCollector.outputText = text; gpuCollector.outputReady = true }
-    }
-  }
-
-  Process {
-    id: gpuActivityCollector
-    property bool launched: false
-    property bool outputReady: false
-    property string outputText: ""
-    property int runId: 0
-    // Activity failures must not invalidate device telemetry.
-    command: ["timeout", "--signal=TERM", "--kill-after=1s", "2s", root.pluginDir + "/collect-gpu-activity.sh"]
-    running: false
-    onStarted: launched = true
-    onRunningChanged: {
-      if (running) { launched = false; outputReady = false; outputText = ""; runId++; return }
-      if (!launched) root.failGpuActivity("GPU collector could not start")
-    }
-    onExited: function(code) {
-      var finishedRun = runId
-      Qt.callLater(function() {
-        if (finishedRun !== gpuActivityCollector.runId) return
-        if (code === 124) root.failGpuActivity("GPU sample timed out")
-        else if (code !== 0) root.failGpuActivity("GPU collector exited with code " + code)
-        else if (!gpuActivityCollector.outputReady || !root.applyGpuActivitySample(gpuActivityCollector.outputText))
-          root.failGpuActivity("GPU collector returned no valid sample")
-      })
-    }
-    stdout: StdioCollector {
-      waitForEnd: true
-      onStreamFinished: { gpuActivityCollector.outputText = text; gpuActivityCollector.outputReady = true }
-    }
-  }
-
-  Timer {
-    id: gpuWarmupTimer
-    interval: 400
-    repeat: false
-    onTriggered: root.refreshGpuActivity()
-  }
-
-  Timer {
-    interval: root.systemIntervalMs
-    running: true
-    repeat: true
-    onTriggered: root.refreshSystem()
-  }
-
-  Timer {
-    interval: root.gpuIntervalMs
-    running: root.opened
-    repeat: true
-    onTriggered: root.refreshGpu()
-  }
-
-  Component.onCompleted: refreshSystem()
-
-  Timer {
-    interval: 1000
-    running: true
-    repeat: true
-    onTriggered: root.nowMs = Date.now()
-  }
-
   Timer {
     id: performancePhraseTimer
     interval: 2800
@@ -373,17 +168,14 @@ Panel {
     }
   }
 
-  onOpenedChanged: if (opened) {
-    if (gpuActivityWarming) previousGpuActivityRaw = null
-    cursorActive = false
-    focusSection = "sort"
-    selectedIndex = 0
-    refresh()
-    Qt.callLater(function() { keyCatcher.forceActiveFocus() })
-  } else {
-    gpuWarmupTimer.stop()
-    // A cancelled warm-up needs a fresh baseline on the next open.
-    if (gpuActivityWarming) previousGpuActivityRaw = null
+  onOpenedChanged: {
+    if (opened) {
+      cursorActive = false
+      focusSection = "sort"
+      selectedIndex = 0
+      Qt.callLater(function() { keyCatcher.forceActiveFocus() })
+    }
+    syncOpenState()
   }
 
   BarIconButton {

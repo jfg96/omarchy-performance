@@ -7,12 +7,17 @@ automated checks.
 
 ## Project layout
 
-- `manifest.json` declares one Omarchy `bar-widget` entry point, `Panel.qml`,
-  under the stable ID `oma.performance`. Omarchy manages installation, updates,
-  settings and removal.
-- `Panel.qml` owns the widget, popup, keyboard navigation, independent system
-  and GPU sample timing, and collector processes. Keep collection out of the
-  QML view where practical.
+- `manifest.json` declares a `service` entry point, `Service.qml`, and a
+  `bar-widget` entry point, `Panel.qml`, under the stable ID `oma.performance`.
+  Omarchy manages installation, updates, settings and removal.
+- `Service.qml` is loaded once per shell session. It owns the collector
+  processes, independent system and GPU sample timing, the samples, and the
+  `oma.performance` IPC target, whose calls it hands back to the shell.
+- `Panel.qml` is built once per monitor. It is a view onto the service plus its
+  own cursor, sort order and popup; it must not start collectors, sample timers
+  or register the IPC target. Each widget reports its popup with `viewOpened` /
+  `viewClosed`, and the service counts open views: closing one monitor's popup
+  must not stop sampling that another open popup needs.
 - `Model.js` parses collector records and calculates rates, health and display
   values. It is a QML library; Node tests evaluate the same source after
   removing the QML-only `.pragma library` directive.
@@ -60,13 +65,16 @@ node tests/model.test.js
 node tests/collector.test.js
 node tests/gpu.test.js
 node tests/gpu-lifecycle.test.js
-qmllint Panel.qml
+node tests/service.test.js
+qmllint Service.qml Panel.qml
 git diff --check
 ```
 
 `tests/model.test.js` exercises calculations with fixed samples;
 `tests/gpu.test.js` uses fake DRM, procfs and NVIDIA sources;
-`tests/collector.test.js` reads the host's Linux interfaces. CI runs the shell
+`tests/collector.test.js` reads the host's Linux interfaces;
+`tests/service.test.js` checks that collection, timers and IPC stay in the
+service and evaluates the per-monitor view counting. CI runs the shell
 and Node checks. `qmllint` checks syntax but cannot verify a live Omarchy UI.
 For UI or collector lifecycle changes, also smoke-test in Quickshell when
 available and say explicitly if that was not done. Do not claim AMD hardware,
