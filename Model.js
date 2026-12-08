@@ -232,6 +232,7 @@ function buildSnapshot(raw, previous) {
     memoryUsedBytes: memoryUsedKb * 1024,
     memoryTotalBytes: system.memTotalKb * 1024,
     memoryPercent: memoryPercent,
+    cpuCount: system.cpuCount,
     uptime: system.uptime,
     disk: current.disk,
     gpus: deriveGpus(current, previous, sampleSeconds),
@@ -297,16 +298,27 @@ function orderGpus(gpus) {
   return sorted
 }
 
-function gpuDetail(gpu) {
-  var parts = []
+// What a GPU's reading is, or why it has none, shown under its bar.
+function gpuNote(gpu) {
   if (gpu.usageSource === "asleep") return "Sleeping to save power"
-  if (gpu.usageSource === "pending") parts.push("Calculating activity…")
-  else if (gpu.usage === null) parts.push("Visible activity unavailable")
-  else if (gpu.usageSource === "clients") parts.push("Visible app activity")
+  if (gpu.usageSource === "pending") return "Calculating activity…"
+  if (gpu.usage === null) return "Visible activity unavailable"
+  if (gpu.usageSource === "clients") return "Visible app activity"
+  return ""
+}
+
+// A GPU's details as label/value pairs. A sleeping GPU is not measured, and a
+// value the driver does not expose is left out rather than shown as zero.
+function gpuPairs(gpu) {
+  if (gpu.usageSource === "asleep") return []
+  var pairs = []
   if (gpu.memoryUsedBytes !== null && gpu.memoryTotalBytes !== null && gpu.memoryTotalBytes > 0)
-    parts.push(formatBytes(gpu.memoryUsedBytes) + " / " + formatBytes(gpu.memoryTotalBytes) + " VRAM")
-  if (gpu.temperature !== null) parts.push(Math.round(gpu.temperature) + "°C")
-  return parts.join(" · ")
+    pairs.push({ label: "VRAM", value: formatBytes(gpu.memoryUsedBytes) + " / " + formatBytes(gpu.memoryTotalBytes) })
+  if (gpu.temperature !== null)
+    pairs.push({ label: "Temperature", value: Math.round(gpu.temperature) + "°C",
+      level: gpu.temperature >= THRESHOLDS.gpuTemperature.critical ? 2
+        : gpu.temperature >= THRESHOLDS.gpuTemperature.warning ? 1 : 0 })
+  return pairs
 }
 
 function gpuTooltip(gpu) {

@@ -66,6 +66,7 @@ node tests/collector.test.js
 node tests/gpu.test.js
 node tests/gpu-lifecycle.test.js
 node tests/service.test.js
+node tests/panel.test.js
 qmllint Service.qml Panel.qml
 git diff --check
 ```
@@ -74,7 +75,9 @@ git diff --check
 `tests/gpu.test.js` uses fake DRM, procfs and NVIDIA sources;
 `tests/collector.test.js` reads the host's Linux interfaces;
 `tests/service.test.js` checks that collection, timers and IPC stay in the
-service and evaluates the per-monitor view counting. CI runs the shell
+service and evaluates the per-monitor view counting.
+`tests/panel.test.js` checks the popup's Omarchy layout conventions and
+evaluates its keyboard cursor order. CI runs the shell
 and Node checks. `qmllint` checks syntax but cannot verify a live Omarchy UI.
 For UI or collector lifecycle changes, also smoke-test in Quickshell when
 available and say explicitly if that was not done. Do not claim AMD hardware,
