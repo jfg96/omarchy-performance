@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Collect once per session instead of once per monitor. Every bar shares the
+  same readings, the `oma.performance` IPC target is registered once, and the
+  faster sampling continues while a panel is open on any monitor.
+
 ## 1.1.6
 
 - Switch to the neighbouring bar panel with Tab, like Omarchy's own panels.

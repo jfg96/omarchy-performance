@@ -6,12 +6,13 @@ const read = name => fs.readFileSync(path.join(__dirname, '..', name), 'utf8')
 const Model = vm.runInNewContext(read('Model.js').replace(/^\.pragma library\s*\n/, '') +
   '\n({buildGpuSnapshot, buildGpuActivitySnapshot, mergeGpuActivity, keepGpuNames})')
 const qml = read('Panel.qml')
-// Exercise the actual controller functions with a deterministic clock and timer.
-const functions = [...qml.matchAll(/^  function (\w+)\([^]*?^  }/gm)]
-  .filter(match => /Gpu/.test(match[1]) || match[1] === "refresh").map(match => match[0]).join('\n')
+const service = read('Service.qml')
+// Exercise the actual service functions with a deterministic clock and timer.
+const functions = [...service.matchAll(/^  function (\w+)\([^]*?^  }/gm)]
+  .filter(match => /Gpu|^view|^refresh$/.test(match[1])).map(match => match[0]).join('\n')
 let now = 1000
 let warmups = 0
-const ctx = vm.createContext({ Model, Date: { now: () => now }, opened: true,
+const ctx = vm.createContext({ Model, Date: { now: () => now }, anyViewOpen: true, openViewCount: 1,
   gpuCollector: { running: false }, gpuActivityCollector: { running: false },
   gpuWarmupTimer: { running: false, restart() { this.running = true; warmups++ },
     stop() { this.running = false } }, gpuIntervalMs: 4000, previousGpuActivityRaw: null,
@@ -43,7 +44,7 @@ assert.equal(cards[0].usage, 23)
 assert.equal(cards[0].temperature, 47)
 assert.equal(cards[1].usage, null)
 assert.equal(ctx.gpuError, '', 'activity timeout does not poison device freshness')
-ctx.opened = false
+ctx.anyViewOpen = false
 ctx.gpuActivityCollector.running = false
 ctx.gpuCollector.running = false
 ctx.refreshGpu()
@@ -52,7 +53,7 @@ assert.equal(ctx.gpuActivityCollector.running, false)
 assert.equal(ctx.gpuCollector.running, false)
 ctx.applyGpuActivitySample(activity(1200000000))
 assert.equal(warmups, 1, 'in-flight completion while closed cannot start timer')
-ctx.opened = true
+ctx.anyViewOpen = true
 now += 13000
 ctx.refreshGpuActivity()
 assert.equal(ctx.previousGpuActivityRaw, null)
@@ -60,16 +61,23 @@ ctx.applyGpuActivitySample(activity(1500000000))
 assert.equal(warmups, 2, 'stale reopening warms up again')
 assert.equal(ctx.gpuActivity[0].usage, null)
 assert.equal(ctx.applyGpuActivitySample('garbage'), false)
-const openHandler = qml.match(/^  onOpenedChanged: ([\s\S]*?)^  BarIconButton/m)[1]
-ctx.Qt = { callLater() {} }
+// The service counts popups instead of following one: there is one per
+// monitor, and closing one must not stop GPU sampling for another.
 ctx.refreshSystem = () => {}
-vm.runInContext('function openedChanged() { ' + openHandler + ' }', ctx)
-ctx.opened = false
-ctx.openedChanged()
-assert.equal(ctx.gpuWarmupTimer.running, false, 'closing cancels warm-up')
+vm.runInContext('Object.defineProperty(this, "anyViewOpen", { get() { return openViewCount > 0 } })', ctx)
+ctx.openViewCount = 0
+ctx.viewOpened()
+ctx.viewOpened()
+ctx.gpuWarmupTimer.running = true
+ctx.viewClosed()
+assert.equal(ctx.anyViewOpen, true, 'another monitor still has its popup open')
+assert.equal(ctx.gpuWarmupTimer.running, true, 'closing one of two popups keeps the warm-up')
+ctx.viewClosed()
+assert.equal(ctx.gpuWarmupTimer.running, false, 'closing the last popup cancels warm-up')
+ctx.viewClosed()
+assert.equal(ctx.openViewCount, 0, 'an extra close cannot make the count negative')
 ctx.gpuActivityCollector.running = false
-ctx.opened = true
-ctx.openedChanged()
+ctx.viewOpened()
 assert.equal(ctx.previousGpuActivityRaw, null, 'short reopen after cancelled warm-up resets baseline')
 ctx.applyGpuActivitySample(activity(1600000000))
 assert.equal(warmups, 3)

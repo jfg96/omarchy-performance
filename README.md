@@ -67,7 +67,9 @@ equivalent of two logical CPUs fully utilized.
 Performance reads CPU, memory, storage and processes through `collect.sh` every
 8 seconds with the panel closed and every 1.5 seconds while it is open. A
 pair of independent GPU collectors starts immediately on open and then every
-4 seconds. Device telemetry never waits for DRM client activity or delays the
+4 seconds. Collection runs once per session, not once per monitor: every bar
+shares the same readings, and the faster sampling continues while a panel is
+open on any monitor. Device telemetry never waits for DRM client activity or delays the
 process list. Each collector has its own 2-second timeout, with 1 second to
 force a stuck subprocess to stop. Within device collection, `nvidia-smi` is
 bounded to 1 second (plus 200 ms to force exit), so a stalled driver still
@@ -129,6 +131,10 @@ sample succeeds. Readings also become out of date after several missed samples.
   activity needs readable DRM client counters and two activity samples; run
   `./collect-gpu-activity.sh` to inspect them. A card can
   still appear when its driver does not expose one of these measurements.
+- **Performance service is not loaded:** The bar widget reads its data from
+  the plugin's `service` entry point, `Service.qml`. Run
+  `omarchy plugin update oma.performance`; if the message stays, restart the
+  shell so it loads the service beside the widget.
 - **No disk activity rate:** The root filesystem's block device may not map to
   readable `/sys/class/block/.../stat` counters. Storage capacity can still
   appear because it comes from `df`.
@@ -144,7 +150,8 @@ node tests/model.test.js
 node tests/collector.test.js
 node tests/gpu.test.js
 node tests/gpu-lifecycle.test.js
-qmllint Panel.qml
+node tests/service.test.js
+qmllint Service.qml Panel.qml
 ```
 
 The model and GPU source tests use fixed samples; the collector test reads the
