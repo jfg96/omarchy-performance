@@ -7,7 +7,7 @@ const vm = require("node:vm")
 // source after removing only that directive, without adding test-only exports.
 const source = fs.readFileSync(path.join(__dirname, "..", "Model.js"), "utf8")
 const model = vm.runInNewContext(source.replace(/^\.pragma library\s*\n/, "") +
-  "\n({ buildSnapshot, buildGpuSnapshot, sampleState, topProcesses, gpuNote, gpuPairs, gpuName, gpuTooltip, keepGpuNames, orderGpus, status })")
+  "\n({ buildSnapshot, lightSample, processCountSetting, groupProcesses, historySlots, pushHistory, formatLoad, formatSwap, buildGpuSnapshot, sampleState, topProcesses, gpuNote, gpuPairs, gpuName, gpuTooltip, keepGpuNames, orderGpus, status })")
 
 function sample(total, idle, uptime, processes = [], diskRead = 0) {
   return [
@@ -167,5 +167,66 @@ const removed = model.buildSnapshot(sample(1200, 800, 14) +
   "\nGPU2\t0000:00:02.0\tIntel\tIntel GPU\t-\t-\t-\t-" +
   "\nGPUCLIENT\t0000:00:02.0\t4\trender\t5000000000\t1", multiSecond.raw)
 assert.equal(removed.gpus[0].usage, null, "disappeared and new clients provide no comparable delta")
+
+// A closed panel reads /proc itself between full samples.
+const stat = "cpu  100 5 50 800 20 3 2 1 0 0\ncpu0 50 2 25 400 10 1 1 0 0 0\ncpu1 50 3 25 400 10 2 1 1 0 0\nintr 1"
+const meminfo = "MemTotal:       1000 kB\nMemFree:         100 kB\nMemAvailable:    600 kB\nCached:          300 kB\nSwapTotal:       400 kB\nSwapFree:        100 kB\n"
+const cache = { pageSize: 4096, disk: { mount: "/", total: 10000, used: 2000, available: 8000, readSectors: 70, writeSectors: 80 } }
+const light = model.lightSample(stat, meminfo, "500.25 900.00\n", "51000\n",
+  "1 2 300 4 5 6 400 8 9 10 11", cache, "0.52 0.60 0.71 2/900 1234\n")
+assert.equal(light, "SYSTEM\t981\t820\t1000\t600\t500.25\t51000\t2\t4096\nMEMX\t300\t400\t100" +
+  "\nLOAD\t0.52\t0.60\t0.71\nDISK\t/\t10000\t2000\t8000\t300\t400")
+const lightSnapshot = model.buildSnapshot(light, null)
+assert.ok(lightSnapshot, "a light sample is a valid system sample")
+assert.equal(lightSnapshot.cachedBytes, 300 * 1024)
+assert.equal(lightSnapshot.swapUsedBytes, 300 * 1024)
+assert.equal(lightSnapshot.swapTotalBytes, 400 * 1024)
+assert.equal(model.formatLoad(lightSnapshot.load), "0.52 0.60 0.71")
+assert.equal(model.formatLoad(null), "—")
+assert.equal(model.formatSwap(0, 0), "None", "a machine without swap says so")
+assert.equal(model.formatSwap(null, null), "—", "unread swap is unavailable, not none")
+assert.equal(model.formatSwap(512 * 1024 * 1024, 2 * 1024 * 1024 * 1024), "512 MiB / 2.0 GiB")
+const legacy = model.buildSnapshot(sample(1000, 700, 10), null)
+assert.equal(legacy.cachedBytes, null, "a sample without MEMX leaves cache unavailable")
+assert.equal(legacy.load, null)
+assert.match(model.lightSample(stat, meminfo, "1", "", "", cache), /\nDISK\t\/\t10000\t2000\t8000\t70\t80$/,
+  "unreadable disk counters keep the full sample's instead of dropping to zero")
+assert.equal(model.lightSample(stat, meminfo, "1", "999999", "", null).split("\t")[6], "0",
+  "an implausible temperature is unavailable, and no disk record is invented without capacity")
+assert.equal(model.lightSample("", meminfo, "1", "", "", cache), "", "no CPU line is no sample")
+
+// Process CPU after light samples is measured against the last full one.
+const fullA = model.buildSnapshot(sample(1000, 700, 10, [{ pid: 7, name: "busy", ticks: 100, start: "1", rss: 1 }]), null)
+const between = model.buildSnapshot(sample(1100, 750, 12), fullA.raw)
+assert.equal(between.hasProcesses, false)
+assert.equal(between.processes.length, 0)
+const fullB = model.buildSnapshot(sample(1200, 800, 14, [{ pid: 7, name: "busy", ticks: 150, start: "1", rss: 1 }]), between.raw)
+assert.equal(fullB.hasProcesses, true)
+assert.equal(fullB.processes[0].cpuTotalPercent, 25, "50 of 200 ticks since the last full sample")
+
+// CPU history: fixed slots, oldest first, carrying slower samples forward
+// but leaving a real gap empty.
+let history = []
+for (const [t, value] of [[1000, 10], [41000, 50], [49000, 70], [50000, 90]])
+  history = model.pushHistory(history, t, value, 70000)
+assert.deepEqual(Array.from(model.historySlots(history, 61000, 60000, 6)),
+  [10, null, null, 50, 90, null], "each slot shows its latest reading; more than ten silent seconds leave a gap")
+history = model.pushHistory(history, 90000, 5, 70000)
+assert.equal(history[0].t, 41000, "readings older than the window are dropped")
+assert.deepEqual(Array.from(model.historySlots([], 1000, 60000, 3)), [null, null, null])
+
+// Processes with the same name fold into one application row.
+const row = (pid, name, cpu, mem) => ({ pid, name, cpu, cpuTopPercent: cpu, cpuTotalPercent: cpu / 4,
+  cpuEquivalent: cpu / 100, memoryBytes: mem, memoryPercent: mem / 100 })
+const grouped = model.groupProcesses([row(10, "Web", 20, 100), row(11, "shell", 5, 50), row(12, "Web", 30, 300)])
+assert.equal(grouped.length, 2)
+assert.deepEqual([grouped[0].name, grouped[0].count, grouped[0].cpuTopPercent, grouped[0].memoryBytes, grouped[0].pid],
+  ["Web", 2, 50, 400, 12], "a group adds up its processes and keeps its largest PID")
+assert.equal(grouped[1].count, 1)
+assert.equal(model.topProcesses(grouped, "cpu", 1)[0].name, "Web", "groups are ranked by their total")
+assert.equal(grouped[0].largestBytes, undefined)
+
+assert.deepEqual([5, "7", 1, 99, "x", null, 4.6].map(model.processCountSetting), [5, 7, 3, 10, 5, 3, 5],
+  "the list length is a whole number from 3 to 10")
 
 console.log("Model tests passed")

@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+- Sample without starting a process while the panel is closed. The shell reads
+  `/proc`, the CPU temperature sensor and the root disk's counters itself, and
+  runs the collector once a minute instead of every 8 seconds. Processes are
+  read only by the full collector.
+- Show the page cache and swap in use under memory, and the 1-, 5- and
+  15-minute load averages under CPU. A machine without swap says **None**.
+- Chart the last minute of CPU usage. The history is kept while the panel is
+  closed too, so it opens on a full minute, and every monitor shows the same.
+- List applications instead of single processes. Processes with the same name
+  add up, so a browser's tabs or an app's helpers fill one row that says how
+  many it stands for, with the app's name and icon when it has a desktop entry.
+- Declare the settings so Omarchy's bar editor shows them: sort order, how many
+  applications to list (3 to 10) and whether to add up processes by name.
 - Collect once per session instead of once per monitor. Every bar shares the
   same readings, the `oma.performance` IPC target is registered once, and the
   faster sampling continues while a panel is open on any monitor.

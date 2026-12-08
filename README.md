@@ -11,16 +11,18 @@ and uses Linux `/proc` and `/sys` interfaces directly where practical.
 
 ## Features
 
-- Global CPU usage and logical CPU count
+- Global CPU usage and logical CPU count, with the last minute of CPU usage as a chart
 - CPU package temperature when exposed through `hwmon`
-- Used/total memory based on `MemAvailable`
+- Used/total memory based on `MemAvailable`, page cache and swap in use
+- 1-, 5- and 15-minute load averages
 - Root filesystem percentage and used/total capacity, plus block-device
   read/write activity
 - NVIDIA, AMD and Intel GPU discovery, including systems with multiple GPUs
 - NVIDIA utilization, VRAM and temperature through `nvidia-smi`
 - AMD utilization, VRAM and temperature through the kernel's `amdgpu` interfaces
 - Activity from visible DRM clients on Intel and other GPUs when the driver exposes it
-- Top five processes by CPU or memory
+- Top five applications by CPU or memory, with processes of the same name added
+  together and the app's name and icon when it has a desktop entry
 - Process CPU shown as both total system share and logical-CPU equivalents (`CPU×`)
 - Keyboard and mouse navigation, with refresh and `btop` as quick actions in the
   panel header, as Omarchy's own panels place theirs
@@ -53,6 +55,17 @@ updates and removal with `omarchy plugin update oma.performance` and
 The plugin lives entirely in the user's Omarchy configuration and does not modify
 `/usr/share/omarchy`.
 
+## Settings
+
+Omarchy's bar editor shows these, and `omarchy bar set oma.performance <key> <value>`
+changes them:
+
+| Key | Default | Meaning |
+|---|---|---|
+| `processSort` | `cpu` | Sort the list by `cpu` or `memory`; the panel's CPU/MEM switch saves it too |
+| `processCount` | `5` | Applications listed, from 3 to 10 |
+| `groupProcesses` | `true` | Add up processes with the same name; `false` lists single processes |
+
 ## CPU semantics
 
 Process CPU is displayed as `TOTAL | CPU×`:
@@ -65,8 +78,13 @@ equivalent of two logical CPUs fully utilized.
 
 ## Sampling and reading the panel
 
-Performance reads CPU, memory, storage and processes through `collect.sh` every
-8 seconds with the panel closed and every 1.5 seconds while it is open. A
+Performance samples CPU, memory, storage and processes every 8 seconds with the
+panel closed and every 1.5 seconds while it is open. While it is open, each
+sample runs `collect.sh`. While it is closed, the shell reads `/proc`, the CPU
+temperature sensor and the root disk's counters itself, without starting a
+process; `collect.sh` still runs once a minute to refresh disk capacity, find
+the sensor and disk again and keep a process baseline, so the list has CPU
+figures as soon as the panel opens. A
 pair of independent GPU collectors starts immediately on open and then every
 4 seconds. Collection runs once per session, not once per monitor: every bar
 shares the same readings, and the faster sampling continues while a panel is

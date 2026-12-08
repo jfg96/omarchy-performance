@@ -11,6 +11,14 @@ const service = read('Service.qml')
 assert.deepEqual(manifest.kinds, ['service', 'bar-widget'])
 assert.equal(manifest.entryPoints.service, 'Service.qml')
 assert.equal(manifest.entryPoints.barWidget, 'Panel.qml')
+// Settings Omarchy's bar editor shows, with defaults the panel also uses.
+const schema = Object.fromEntries(manifest.barWidget.schema.map(entry => [entry.key, entry]))
+assert.deepEqual(Object.keys(schema).sort(), ['groupProcesses', 'processCount', 'processSort'])
+for (const [key, value] of Object.entries(manifest.barWidget.defaults))
+  assert.equal(schema[key].defaultValue, value, `${key} has one default`)
+assert.deepEqual(schema.processSort.options, ['cpu', 'memory'])
+assert.match(panel, /setting\("processCount", 5\)/)
+assert.match(panel, /setting\("groupProcesses", true\)/)
 
 // Collectors, timers and the IPC target exist once, in the service.
 assert.doesNotMatch(panel, /^\s*(Process|IpcHandler|StdioCollector)\s*\{/m,
@@ -78,5 +86,32 @@ const orphan = vm.createContext({ engine: null, opened: true, viewRegistered: fa
 vm.runInContext(syncOpenState, orphan)
 orphan.syncOpenState()
 assert.equal(orphan.viewRegistered, false, 'a widget without a service stays unregistered')
+
+// A closed panel samples /proc itself; the collector runs while a popup is
+// open, before the first full sample and once the last one is a minute old.
+const refreshSystem = service.match(/^  function refreshSystem\([^]*?^  }/m)[0]
+let clock = 100000
+const sampler = vm.createContext({ Date: { now: () => clock }, systemCollector: { running: false },
+  systemRefreshPending: false, anyViewOpen: false, lightCache: null, lastFullSampleAt: 0,
+  fullSampleIntervalMs: 60000, light: 0 })
+sampler.sampleLight = () => { sampler.light++ }
+vm.runInContext(refreshSystem, sampler)
+sampler.refreshSystem()
+assert.equal(sampler.systemCollector.running, true, 'the first sample is a full one')
+sampler.systemCollector.running = false
+sampler.lightCache = {}
+sampler.lastFullSampleAt = clock
+clock += 8000
+sampler.refreshSystem()
+assert.deepEqual([sampler.systemCollector.running, sampler.light], [false, 1], 'closed ticks start no process')
+clock += 52000
+sampler.refreshSystem()
+assert.equal(sampler.systemCollector.running, true, 'a minute later the collector runs again')
+sampler.systemCollector.running = false
+sampler.lastFullSampleAt = clock
+sampler.anyViewOpen = true
+sampler.refreshSystem()
+assert.equal(sampler.systemCollector.running, true, 'an open popup always gets full samples')
+assert.equal(sampler.light, 1)
 
 console.log('Service tests passed')

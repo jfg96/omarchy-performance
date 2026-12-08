@@ -18,6 +18,38 @@
     "description": "CPU, memory, GPU, storage and processes",
     "category": "System",
     "allowMultiple": false,
-    "defaultSection": "right"
+    "defaultSection": "right",
+    "defaults": {
+      "processSort": "cpu",
+      "processCount": 5,
+      "groupProcesses": true
+    },
+    "schema": [
+      {
+        "key": "processSort",
+        "type": "enum",
+        "label": "Sort applications by",
+        "options": [
+          "cpu",
+          "memory"
+        ],
+        "defaultValue": "cpu"
+      },
+      {
+        "key": "processCount",
+        "type": "integer",
+        "label": "Applications listed",
+        "min": 3,
+        "max": 10,
+        "step": 1,
+        "defaultValue": 5
+      },
+      {
+        "key": "groupProcesses",
+        "type": "boolean",
+        "label": "Add up processes of the same application",
+        "defaultValue": true
+      }
+    ]
   }
 }

@@ -30,17 +30,27 @@ fi
 
 mem_total=0
 mem_available=0
+mem_cached=0
+swap_total=0
+swap_free=0
 while read -r key value _unit; do
   case "$key" in
     MemTotal:) mem_total=$value ;;
     MemAvailable:) mem_available=$value ;;
+    Cached:) mem_cached=$value ;;
+    SwapTotal:) swap_total=$value ;;
+    SwapFree:) swap_free=$value ;;
   esac
 done < /proc/meminfo
+
+load_1=- load_5=- load_15=-
+[[ -r /proc/loadavg ]] && read -r load_1 load_5 load_15 _load_rest < /proc/loadavg
 
 read -r uptime_seconds _uptime_idle < /proc/uptime
 page_size=$(getconf PAGESIZE 2>/dev/null || printf '4096')
 
 temp_milli=0
+temp_input=""
 # Prefer the CPU package sensor. Taking the hottest value from every hwmon
 # device can accidentally report RAM, NVMe or Wi-Fi temperature as the CPU.
 for hwmon in /sys/class/hwmon/hwmon*; do
@@ -53,7 +63,7 @@ for hwmon in /sys/class/hwmon/hwmon*; do
     case "$label" in
       "Package id 0"|Tctl|Tdie|"CPU Package")
         input="${label_file%_label}_input"
-        [[ -r "$input" ]] && read -r temp_milli < "$input"
+        [[ -r "$input" ]] && read -r temp_milli < "$input" && temp_input=$input
         break 2
         ;;
     esac
@@ -64,6 +74,7 @@ done
 # hottest value from CPU-specific hwmon devices only.
 if ! [[ "$temp_milli" =~ ^[0-9]+$ ]] || (( temp_milli < 1000 || temp_milli > 125000 )); then
   temp_milli=0
+  temp_input=""
   for hwmon in /sys/class/hwmon/hwmon*; do
     [[ -r "$hwmon/name" ]] || continue
     read -r hwmon_name < "$hwmon/name"
@@ -72,7 +83,7 @@ if ! [[ "$temp_milli" =~ ^[0-9]+$ ]] || (( temp_milli < 1000 || temp_milli > 125
       [[ -r "$input" ]] || continue
       read -r value < "$input" || continue
       [[ "$value" =~ ^[0-9]+$ ]] || continue
-      (( value >= 1000 && value <= 125000 && value > temp_milli )) && temp_milli=$value
+      (( value >= 1000 && value <= 125000 && value > temp_milli )) && temp_milli=$value && temp_input=$input
     done
   done
 fi
@@ -80,6 +91,8 @@ fi
 printf 'SYSTEM\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
   "$cpu_total" "$cpu_idle" "${mem_total:-0}" "${mem_available:-0}" \
   "$uptime_seconds" "$temp_milli" "$cpu_count" "$page_size"
+printf 'MEMX\t%s\t%s\t%s\n' "$mem_cached" "$swap_total" "$swap_free"
+printf 'LOAD\t%s\t%s\t%s\n' "$load_1" "$load_5" "$load_15"
 
 disk_mount="/"
 disk_total=0
@@ -94,13 +107,15 @@ disk_available=0
 # actual block-device source so its cumulative sector counters can be sampled.
 disk_read_sectors=0
 disk_write_sectors=0
+block_stat=""
 root_source=$(findmnt -n -o SOURCE / 2>/dev/null || true)
 root_source=${root_source%%\[*}
 if [[ -n "$root_source" ]]; then
   root_device=$(readlink -f "$root_source" 2>/dev/null || true)
   root_block=${root_device##*/}
   if [[ -r "/sys/class/block/$root_block/stat" ]]; then
-    read -r -a disk_stats < "/sys/class/block/$root_block/stat"
+    block_stat="/sys/class/block/$root_block/stat"
+    read -r -a disk_stats < "$block_stat"
     disk_read_sectors=${disk_stats[2]:-0}
     disk_write_sectors=${disk_stats[6]:-0}
   fi
@@ -109,6 +124,10 @@ fi
 printf 'DISK\t%s\t%s\t%s\t%s\t%s\t%s\n' \
   "$disk_mount" "$disk_total" "$disk_used" "$disk_available" \
   "$disk_read_sectors" "$disk_write_sectors"
+
+# The files behind the temperature and the disk counters. Between full samples
+# the closed panel reads these, and /proc, without starting any process.
+printf 'PATHS\t%s\t%s\n' "$temp_input" "$block_stat"
 
 # In proc(5), utime, stime, starttime and rss are fields 14, 15, 22 and 24.
 # After removing fields 1 (pid) and 2 (comm), they are elements 12, 13, 20 and

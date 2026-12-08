@@ -67,7 +67,11 @@ Panel {
   // A retained system snapshot is useful for gauges, but an exited process
   // must never look like a live row after collection stalls or fails.
   readonly property var topProcesses: sampleState === "current"
-    ? Model.topProcesses(snapshot.processes, sortMode, 5) : []
+    ? Model.topProcesses(groupProcesses ? Model.groupProcesses(snapshot.processes) : snapshot.processes,
+      sortMode, processCount) : []
+  // From the bar entry's settings, which Omarchy's bar editor can change.
+  readonly property int processCount: Model.processCountSetting(setting("processCount", 5))
+  readonly property bool groupProcesses: setting("groupProcesses", true) !== false
   readonly property bool alarming: health.level > 0
   readonly property string heroMetaText: sampleState === "error" ? "Data unavailable"
     : sampleState === "stale" ? "Reading out of date"
@@ -215,7 +219,7 @@ Panel {
     open: root.opened
     focusTarget: keyCatcher
     contentWidth: panel.fittedContentWidth(Style.space(380))
-    contentHeight: panel.fittedContentHeight(contentColumn.implicitHeight, Style.space(650))
+    contentHeight: panel.fittedContentHeight(contentColumn.implicitHeight, Style.space(860))
 
     PanelKeyCatcher {
       id: keyCatcher
@@ -318,7 +322,8 @@ Panel {
               pairs: root.hasSample ? [
                 { label: "Temperature", value: root.snapshot.temperature >= 0 ? Math.round(root.snapshot.temperature) + "°C" : "—",
                   level: root.health.cpuTemperatureCritical ? 2 : (root.health.cpuTemperatureWarning ? 1 : 0) },
-                { label: "Logical CPUs", value: String(root.snapshot.cpuCount || "—") }
+                { label: "Logical CPUs", value: String(root.snapshot.cpuCount || "—") },
+                { label: "Load", value: Model.formatLoad(root.snapshot.load) }
               ] : []
             }
 
@@ -331,8 +336,72 @@ Panel {
               note: root.hasSample ? "" : "Waiting for sample"
               pairs: root.hasSample ? [
                 { label: "Used", value: Model.formatBytes(root.snapshot.memoryUsedBytes) },
-                { label: "Total", value: Model.formatBytes(root.snapshot.memoryTotalBytes) }
+                { label: "Total", value: Model.formatBytes(root.snapshot.memoryTotalBytes) },
+                { label: "Cached", value: root.snapshot.cachedBytes !== null && root.snapshot.cachedBytes !== undefined
+                  ? Model.formatBytes(root.snapshot.cachedBytes) : "—" },
+                { label: "Swap", value: Model.formatSwap(root.snapshot.swapUsedBytes, root.snapshot.swapTotalBytes) }
               ] : []
+            }
+          }
+
+          PanelSeparator { width: parent.width }
+
+          PanelSectionHeader {
+            text: "CPU · LAST MINUTE"
+            foreground: root.foreground
+            fontFamily: root.fontFamily
+          }
+
+          // The last minute of CPU usage, one column per two seconds, drawn
+          // like the power panel's battery history.
+          Item {
+            id: cpuHistoryChart
+            width: parent.width
+            implicitHeight: Style.space(28)
+            readonly property var slots: root.engine
+              ? Model.historySlots(root.engine.cpuHistory, root.engine.nowMs, root.engine.historyWindowMs, 30) : []
+            readonly property real slot: width / 30
+
+            Repeater {
+              model: cpuHistoryChart.slots
+
+              Item {
+                required property var modelData
+                required property int index
+                x: Math.round(index * cpuHistoryChart.slot)
+                width: Math.round((index + 1) * cpuHistoryChart.slot) - x - 1
+                height: cpuHistoryChart.height
+
+                Rectangle {
+                  anchors.fill: parent
+                  color: Qt.rgba(root.foreground.r, root.foreground.g, root.foreground.b, 0.08)
+                }
+
+                Rectangle {
+                  visible: modelData !== null
+                  anchors.left: parent.left
+                  anchors.right: parent.right
+                  anchors.bottom: parent.bottom
+                  height: modelData === null ? 0 : Math.max(1, parent.height * Math.min(100, modelData) / 100)
+                  color: root.levelColor(modelData >= Model.THRESHOLDS.cpu.critical ? 2
+                    : modelData >= Model.THRESHOLDS.cpu.warning ? 1 : 0)
+                  opacity: 0.85
+                }
+              }
+            }
+
+            MouseArea {
+              id: cpuHistoryHover
+              anchors.fill: parent
+              hoverEnabled: true
+              acceptedButtons: Qt.NoButton
+            }
+
+            PanelToolTip {
+              visible: cpuHistoryHover.containsMouse
+              text: "CPU usage over the last minute"
+              panelForeground: root.foreground
+              fontFamily: root.fontFamily
             }
           }
 
@@ -528,8 +597,10 @@ Panel {
             Text {
               visible: root.topProcesses.length === 0
               width: parent.width
-              text: root.sampleState === "current" ? "No processes found"
-                : root.sampleState === "loading" ? "Collecting process activity…" : "Process list out of date"
+              // A current sample without processes is a light one, taken
+              // while every popup was closed; the full one follows at once.
+              text: root.sampleState === "current" || root.sampleState === "loading"
+                ? "Collecting process activity…" : "Process list out of date"
               color: Qt.darker(root.foreground, 1.4)
               font.family: root.fontFamily
               font.pixelSize: Style.font.bodySmall
@@ -712,7 +783,28 @@ Panel {
       onClicked: if (parent.actionAvailable) parent.activated()
     }
 
+    // The application a process belongs to, as the dock finds one for a
+    // window: its name and icon replace the bare process name when known.
+    readonly property var appEntry: typeof DesktopEntries !== "undefined" && DesktopEntries.heuristicLookup
+      ? DesktopEntries.heuristicLookup(process.name) : null
+    readonly property string appIcon: appEntry && appEntry.icon ? Quickshell.iconPath(String(appEntry.icon), true) : ""
+
+    Image {
+      visible: parent.appIcon !== "" && status === Image.Ready
+      anchors.left: parent.left
+      anchors.leftMargin: Style.space(9)
+      anchors.verticalCenter: parent.verticalCenter
+      width: Style.space(20)
+      height: width
+      sourceSize.width: width * 2
+      sourceSize.height: height * 2
+      fillMode: Image.PreserveAspectFit
+      asynchronous: true
+      source: parent.appIcon
+    }
+
     Text {
+      visible: parent.appIcon === ""
       anchors.left: parent.left
       anchors.leftMargin: Style.space(9)
       anchors.verticalCenter: parent.verticalCenter
@@ -734,7 +826,7 @@ Panel {
 
       Text {
         width: parent.width
-        text: process.name
+        text: appEntry && appEntry.name ? String(appEntry.name) : process.name
         textFormat: Text.PlainText
         color: root.foreground
         font.family: root.fontFamily
@@ -743,7 +835,8 @@ Panel {
         elide: Text.ElideRight
       }
       Text {
-        text: "PID " + process.pid
+        text: process.count > 1 ? process.count + " processes" : "PID " + process.pid
+        textFormat: Text.PlainText
         color: Qt.darker(root.foreground, 1.45)
         font.family: root.fontFamily
         font.pixelSize: Style.font.caption

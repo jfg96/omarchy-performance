@@ -40,7 +40,20 @@ Item {
   property string systemError: ""
   property string gpuError: ""
   property bool systemRefreshPending: false
+
+  // A closed panel only needs the figures behind the bar icon and its
+  // tooltip. Between full samples it reads them from /proc and the files the
+  // last full sample named, without starting a process; the full collector
+  // still runs every minute for disk capacity, the sensor and process
+  // baselines, and on every tick while a popup is open.
+  readonly property int fullSampleIntervalMs: 60000
+  property real lastFullSampleAt: 0
+  property var lightCache: null
   property bool btopAvailable: false
+  // The last minute of CPU usage, shared by every monitor's popup. Kept while
+  // closed too, so a popup opens on a minute of history.
+  readonly property int historyWindowMs: 60000
+  property var cpuHistory: []
   property var snapshot: ({
     cpu: 0, temperature: -1, memoryUsedBytes: 0, memoryTotalBytes: 0,
     memoryPercent: 0, uptime: 0, disk: null, gpus: [], gpuScanned: false, processes: []
@@ -97,7 +110,24 @@ Item {
 
   function refreshSystem() {
     if (systemCollector.running) { systemRefreshPending = true; return }
-    systemCollector.running = true
+    if (anyViewOpen || !lightCache || Date.now() - lastFullSampleAt >= fullSampleIntervalMs) {
+      systemCollector.running = true
+      return
+    }
+    sampleLight()
+  }
+
+  function sampleLight() {
+    statFile.reload()
+    meminfoFile.reload()
+    uptimeFile.reload()
+    loadavgFile.reload()
+    if (temperatureFile.path !== "") temperatureFile.reload()
+    if (blockStatFile.path !== "") blockStatFile.reload()
+    var raw = Model.lightSample(statFile.text(), meminfoFile.text(), uptimeFile.text(),
+      temperatureFile.path !== "" ? temperatureFile.text() : "",
+      blockStatFile.path !== "" ? blockStatFile.text() : "", lightCache, loadavgFile.text())
+    if (raw === "" || !applySystemSample(raw)) systemError = "System files could not be read"
   }
 
   function refreshGpu() {
@@ -150,7 +180,18 @@ Item {
       systemError = "System collector returned an invalid sample"
       return false
     }
+    // The first reading has no CPU delta to report.
+    if (previousSystemRaw) cpuHistory = Model.pushHistory(cpuHistory, Date.now(), next.cpu, historyWindowMs + 10000)
     previousSystemRaw = next.raw
+    if (next.raw.full) {
+      lastFullSampleAt = Date.now()
+      lightCache = {
+        pageSize: next.raw.system.pageSize,
+        temperaturePath: next.raw.paths.temperature,
+        blockStatPath: next.raw.paths.blockStat,
+        disk: next.raw.disk
+      }
+    }
     next.gpus = snapshot.gpus
     next.gpuScanned = snapshot.gpuScanned
     snapshot = next
@@ -301,6 +342,13 @@ Item {
     repeat: true
     onTriggered: root.nowMs = Date.now()
   }
+
+  FileView { id: statFile; path: "/proc/stat"; blockAllReads: true; printErrors: false }
+  FileView { id: meminfoFile; path: "/proc/meminfo"; blockAllReads: true; printErrors: false }
+  FileView { id: uptimeFile; path: "/proc/uptime"; blockAllReads: true; printErrors: false }
+  FileView { id: loadavgFile; path: "/proc/loadavg"; blockAllReads: true; printErrors: false }
+  FileView { id: temperatureFile; path: root.lightCache ? root.lightCache.temperaturePath : ""; blockAllReads: true; printErrors: false }
+  FileView { id: blockStatFile; path: root.lightCache ? root.lightCache.blockStatPath : ""; blockAllReads: true; printErrors: false }
 
   Component.onCompleted: refreshSystem()
 }
