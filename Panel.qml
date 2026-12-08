@@ -342,6 +342,67 @@ Panel {
 
           PanelSeparator { width: parent.width }
 
+          PanelSectionHeader {
+            text: "CPU · LAST MINUTE"
+            foreground: root.foreground
+            fontFamily: root.fontFamily
+          }
+
+          // The last minute of CPU usage, one column per two seconds, drawn
+          // like the power panel's battery history.
+          Item {
+            id: cpuHistoryChart
+            width: parent.width
+            implicitHeight: Style.space(28)
+            readonly property var slots: root.engine
+              ? Model.historySlots(root.engine.cpuHistory, root.engine.nowMs, root.engine.historyWindowMs, 30) : []
+            readonly property real slot: width / 30
+
+            Repeater {
+              model: cpuHistoryChart.slots
+
+              Item {
+                required property var modelData
+                required property int index
+                x: Math.round(index * cpuHistoryChart.slot)
+                width: Math.round((index + 1) * cpuHistoryChart.slot) - x - 1
+                height: cpuHistoryChart.height
+
+                Rectangle {
+                  anchors.fill: parent
+                  color: Qt.rgba(root.foreground.r, root.foreground.g, root.foreground.b, 0.08)
+                }
+
+                Rectangle {
+                  visible: modelData !== null
+                  anchors.left: parent.left
+                  anchors.right: parent.right
+                  anchors.bottom: parent.bottom
+                  height: modelData === null ? 0 : Math.max(1, parent.height * Math.min(100, modelData) / 100)
+                  color: root.levelColor(modelData >= Model.THRESHOLDS.cpu.critical ? 2
+                    : modelData >= Model.THRESHOLDS.cpu.warning ? 1 : 0)
+                  opacity: 0.85
+                }
+              }
+            }
+
+            MouseArea {
+              id: cpuHistoryHover
+              anchors.fill: parent
+              hoverEnabled: true
+              acceptedButtons: Qt.NoButton
+            }
+
+            PanelToolTip {
+              visible: cpuHistoryHover.containsMouse
+              text: "CPU usage over the last minute"
+              panelForeground: root.foreground
+              fontFamily: root.fontFamily
+            }
+          }
+
+          PanelSeparator { width: parent.width }
+
           GridLayout {
             id: gpuGrid
             visible: root.snapshot.gpus.length > 0

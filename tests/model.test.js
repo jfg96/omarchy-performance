@@ -7,7 +7,7 @@ const vm = require("node:vm")
 // source after removing only that directive, without adding test-only exports.
 const source = fs.readFileSync(path.join(__dirname, "..", "Model.js"), "utf8")
 const model = vm.runInNewContext(source.replace(/^\.pragma library\s*\n/, "") +
-  "\n({ buildSnapshot, lightSample, formatLoad, formatSwap, buildGpuSnapshot, sampleState, topProcesses, gpuNote, gpuPairs, gpuName, gpuTooltip, keepGpuNames, orderGpus, status })")
+  "\n({ buildSnapshot, lightSample, historySlots, pushHistory, formatLoad, formatSwap, buildGpuSnapshot, sampleState, topProcesses, gpuNote, gpuPairs, gpuName, gpuTooltip, keepGpuNames, orderGpus, status })")
 
 function sample(total, idle, uptime, processes = [], diskRead = 0) {
   return [
@@ -203,5 +203,16 @@ assert.equal(between.processes.length, 0)
 const fullB = model.buildSnapshot(sample(1200, 800, 14, [{ pid: 7, name: "busy", ticks: 150, start: "1", rss: 1 }]), between.raw)
 assert.equal(fullB.hasProcesses, true)
 assert.equal(fullB.processes[0].cpuTotalPercent, 25, "50 of 200 ticks since the last full sample")
+
+// CPU history: fixed slots, oldest first, carrying slower samples forward
+// but leaving a real gap empty.
+let history = []
+for (const [t, value] of [[1000, 10], [41000, 50], [49000, 70], [50000, 90]])
+  history = model.pushHistory(history, t, value, 70000)
+assert.deepEqual(Array.from(model.historySlots(history, 61000, 60000, 6)),
+  [10, null, null, 50, 90, null], "each slot shows its latest reading; more than ten silent seconds leave a gap")
+history = model.pushHistory(history, 90000, 5, 70000)
+assert.equal(history[0].t, 41000, "readings older than the window are dropped")
+assert.deepEqual(Array.from(model.historySlots([], 1000, 60000, 3)), [null, null, null])
 
 console.log("Model tests passed")

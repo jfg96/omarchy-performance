@@ -50,6 +50,10 @@ Item {
   property real lastFullSampleAt: 0
   property var lightCache: null
   property bool btopAvailable: false
+  // The last minute of CPU usage, shared by every monitor's popup. Kept while
+  // closed too, so a popup opens on a minute of history.
+  readonly property int historyWindowMs: 60000
+  property var cpuHistory: []
   property var snapshot: ({
     cpu: 0, temperature: -1, memoryUsedBytes: 0, memoryTotalBytes: 0,
     memoryPercent: 0, uptime: 0, disk: null, gpus: [], gpuScanned: false, processes: []
@@ -176,6 +180,8 @@ Item {
       systemError = "System collector returned an invalid sample"
       return false
     }
+    // The first reading has no CPU delta to report.
+    if (previousSystemRaw) cpuHistory = Model.pushHistory(cpuHistory, Date.now(), next.cpu, historyWindowMs + 10000)
     previousSystemRaw = next.raw
     if (next.raw.full) {
       lastFullSampleAt = Date.now()

@@ -463,3 +463,28 @@ function formatSwap(used, total) {
   if (total <= 0) return "None"
   return formatBytes(used) + " / " + formatBytes(total)
 }
+
+// Recent CPU readings as fixed slots for a chart, oldest first: each slot
+// holds the latest reading taken in or shortly before it, so the slower
+// closed-panel samples still draw a continuous line, and a gap stays empty.
+function historySlots(history, now, windowMs, slots, maxGapMs) {
+  var result = []
+  var slotMs = windowMs / slots
+  var gap = maxGapMs || 10000
+  var list = history || []
+  var index = 0
+  var latest = null
+  for (var i = 0; i < slots; i++) {
+    var slotEnd = now - windowMs + slotMs * (i + 1)
+    while (index < list.length && list[index].t <= slotEnd) latest = list[index++]
+    result.push(latest && slotEnd - latest.t <= gap ? latest.value : null)
+  }
+  return result
+}
+
+// Appends a reading and drops those older than the window.
+function pushHistory(history, t, value, windowMs) {
+  var kept = (history || []).filter(function(item) { return t - item.t <= windowMs })
+  kept.push({ t: t, value: value })
+  return kept
+}

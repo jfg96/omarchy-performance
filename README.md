@@ -11,7 +11,7 @@ and uses Linux `/proc` and `/sys` interfaces directly where practical.
 
 ## Features
 
-- Global CPU usage and logical CPU count
+- Global CPU usage and logical CPU count, with the last minute of CPU usage as a chart
 - CPU package temperature when exposed through `hwmon`
 - Used/total memory based on `MemAvailable`, page cache and swap in use
 - 1-, 5- and 15-minute load averages
