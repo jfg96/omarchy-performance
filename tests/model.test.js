@@ -7,7 +7,7 @@ const vm = require("node:vm")
 // source after removing only that directive, without adding test-only exports.
 const source = fs.readFileSync(path.join(__dirname, "..", "Model.js"), "utf8")
 const model = vm.runInNewContext(source.replace(/^\.pragma library\s*\n/, "") +
-  "\n({ buildSnapshot, buildGpuSnapshot, sampleState, topProcesses, gpuDetail, gpuName, gpuTooltip, keepGpuNames, orderGpus, status })")
+  "\n({ buildSnapshot, buildGpuSnapshot, sampleState, topProcesses, gpuNote, gpuPairs, gpuName, gpuTooltip, keepGpuNames, orderGpus, status })")
 
 function sample(total, idle, uptime, processes = [], diskRead = 0) {
   return [
@@ -24,6 +24,7 @@ assert.ok(first)
 assert.equal(first.cpu, 0, "the first reading has no CPU delta")
 assert.equal(first.memoryPercent, 50)
 assert.equal(first.temperature, 45)
+assert.equal(first.cpuCount, 4, "the logical CPU count reaches the panel")
 
 const second = model.buildSnapshot(sample(1100, 750, 12, [
   { pid: 12, name: "worker", ticks: 30, start: "100", rss: 20 },
@@ -93,9 +94,13 @@ assert.equal(gpuSecond.gpus[1].usage, 50)
 assert.equal(gpuSecond.gpus[1].usageSource, "clients")
 assert.equal(gpuSecond.gpus[0].usage, 72)
 assert.equal(gpuSecond.gpus[0].usageSource, "device")
-assert.equal(model.gpuDetail(gpuSecond.gpus[1]), "Visible app activity")
+assert.equal(model.gpuNote(gpuSecond.gpus[1]), "Visible app activity")
 assert.match(model.gpuTooltip(gpuSecond.gpus[1]), /not total GPU utilization/)
-assert.match(model.gpuDetail(gpuSecond.gpus[0]), /1.0 GiB \/ 4.0 GiB VRAM/)
+assert.equal(model.gpuNote(gpuSecond.gpus[0]), "", "device utilization needs no note")
+const devicePairs = model.gpuPairs(gpuSecond.gpus[0])
+assert.deepEqual(Array.from(devicePairs, pair => pair.label), ["VRAM", "Temperature"])
+assert.equal(devicePairs[0].value, "1.0 GiB / 4.0 GiB")
+assert.equal(devicePairs[1].level, 2, "a critical GPU temperature is marked on its own value")
 assert.equal(model.status(0, 0, -1, gpuSecond.gpus, null).gpuTemperatureCritical, true)
 
 const gpuReset = model.buildSnapshot(sample(1200, 800, 14) +
@@ -140,7 +145,8 @@ assert.equal(model.gpuName({vendor:"NVIDIA",name:"NVIDIA Corporation GB206M [GeF
 const sleepingCard = model.buildGpuSnapshot(
   "GPU_SCAN\nGPU2\tn\tNVIDIA\tNVIDIA Corporation GB206M\t-\t-\t-\t-\tsuspended\n", null, 0).gpus[0]
 assert.equal(sleepingCard.usage, 0)
-assert.equal(model.gpuDetail(sleepingCard), "Sleeping to save power")
+assert.equal(model.gpuNote(sleepingCard), "Sleeping to save power")
+assert.deepEqual(Array.from(model.gpuPairs(sleepingCard)), [], "a sleeping GPU shows no readings")
 assert.match(model.gpuTooltip(sleepingCard), /not woken up/)
 const remembered = model.keepGpuNames([sleepingCard, { id: "i", name: "UHD", asleep: false }],
   [{ id: "n", name: "NVIDIA GeForce RTX 5070 Laptop GPU" }, { id: "i", name: "Old" }])
@@ -152,8 +158,10 @@ assert.deepEqual(Array.from(model.orderGpus([
   {id:"0000:04:00.0",vendor:"AMD",memoryTotalBytes:4096},
   {id:"0000:01:00.0",vendor:"NVIDIA",memoryTotalBytes:8192}
 ]).map(gpu => gpu.id)), ["0000:01:00.0", "0000:04:00.0", "0000:00:02.0", "0000:05:00.0"])
-assert.equal(model.gpuDetail({usage:null,usageSource:"unavailable",memoryUsedBytes:null,memoryTotalBytes:null,temperature:null}),
-  "Visible activity unavailable", "missing optional metrics should not crowd the card")
+const bareGpu = {usage:null,usageSource:"unavailable",memoryUsedBytes:null,memoryTotalBytes:null,temperature:null}
+assert.equal(model.gpuNote(bareGpu), "Visible activity unavailable")
+assert.deepEqual(Array.from(model.gpuPairs(bareGpu)), [], "missing optional metrics are left out, not shown as zero")
+assert.equal(model.gpuPairs({usage:10,usageSource:"device",memoryUsedBytes:null,memoryTotalBytes:null,temperature:83})[0].level, 1)
 
 const removed = model.buildSnapshot(sample(1200, 800, 14) +
   "\nGPU2\t0000:00:02.0\tIntel\tIntel GPU\t-\t-\t-\t-" +
