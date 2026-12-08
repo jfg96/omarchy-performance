@@ -78,7 +78,14 @@ Panel {
   implicitWidth: button.implicitWidth
   implicitHeight: button.implicitHeight
 
-  onTopProcessesChanged: if (selectedIndex >= topProcesses.length) selectedIndex = Math.max(0, topProcesses.length - 1)
+  onTopProcessesChanged: if (focusSection === "process" && selectedIndex >= topProcesses.length) {
+    if (topProcesses.length > 0) selectedIndex = topProcesses.length - 1
+    else { focusSection = "sort"; selectedIndex = 0 }
+  }
+
+  // Refresh and the full activity monitor sit in the hero, as Omarchy's
+  // network panel puts its own quick actions there. Left and right walk them.
+  readonly property int heroActionCount: btopAvailable ? 2 : 1
 
   // Fast sampling follows the popup and there is one popup per monitor, so
   // the engine counts open views instead of tracking a single flag.
@@ -110,26 +117,32 @@ Panel {
 
   function moveCursor(dx, dy) {
     cursorActive = true
-    if (dx !== 0 && focusSection === "sort") {
-      selectSort(dx < 0 ? "cpu" : "memory")
+    if (dx !== 0) {
+      if (focusSection === "sort") selectSort(dx < 0 ? "cpu" : "memory")
+      else if (focusSection === "hero") selectedIndex = Math.max(0, Math.min(heroActionCount - 1, selectedIndex + dx))
       return
     }
     if (dy > 0) {
-      if (focusSection === "sort") { focusSection = topProcesses.length > 0 ? "process" : (btopAvailable ? "action" : "sort"); selectedIndex = 0 }
+      if (focusSection === "hero") { focusSection = "sort"; selectedIndex = 0 }
+      else if (focusSection === "sort") { if (topProcesses.length > 0) { focusSection = "process"; selectedIndex = 0 } }
       else if (focusSection === "process" && selectedIndex < topProcesses.length - 1) selectedIndex++
-      else focusSection = btopAvailable ? "action" : "sort"
     } else if (dy < 0) {
-      if (focusSection === "action") {
-        focusSection = topProcesses.length > 0 ? "process" : "sort"
-        selectedIndex = Math.max(0, topProcesses.length - 1)
-      } else if (focusSection === "process" && selectedIndex > 0) selectedIndex--
-      else focusSection = "sort"
+      if (focusSection === "process" && selectedIndex > 0) selectedIndex--
+      else if (focusSection === "process") { focusSection = "sort"; selectedIndex = 0 }
+      else if (focusSection === "sort") { focusSection = "hero"; selectedIndex = 0 }
     }
   }
 
   function activateCursor() {
-    if (focusSection === "sort") selectSort(sortMode === "cpu" ? "memory" : "cpu")
-    else if (btopAvailable && (focusSection === "action" || focusSection === "process")) openBtop()
+    if (focusSection === "hero") { if (selectedIndex === 1 && btopAvailable) openBtop(); else refresh() }
+    else if (focusSection === "sort") selectSort(sortMode === "cpu" ? "memory" : "cpu")
+    else if (btopAvailable && focusSection === "process") openBtop()
+  }
+
+  function hoverHero(index) {
+    cursorActive = true
+    focusSection = "hero"
+    selectedIndex = index
   }
 
   Timer {
@@ -171,7 +184,7 @@ Panel {
   onOpenedChanged: {
     if (opened) {
       cursorActive = false
-      focusSection = "sort"
+      focusSection = "hero"
       selectedIndex = 0
       Qt.callLater(function() { keyCatcher.forceActiveFocus() })
     }
@@ -239,10 +252,40 @@ Panel {
               Text {
                 text: root.sampleState === "stale" || root.sampleState === "error" || root.health.level === 2
                   ? "󰈸" : (root.health.level === 1 ? "󰓅" : "󰍛")
-                color: root.sampleState === "stale" || root.sampleState === "error" || root.health.level > 0
-                  ? root.urgent : root.foreground
+                color: root.sampleState === "stale" || root.sampleState === "error" ? root.urgent
+                  : root.levelColor(root.health.level)
                 font.family: root.fontFamily
                 font.pixelSize: Style.font.display
+              }
+            }
+            trailingControl: Component {
+              Row {
+                spacing: Style.space(8)
+
+                PanelActionButton {
+                  anchors.verticalCenter: parent.verticalCenter
+                  iconText: "󰑐"
+                  tooltipText: "Refresh now"
+                  foreground: root.foreground
+                  fontFamily: root.fontFamily
+                  fontSize: Style.font.subtitle * 1.5
+                  hasCursor: root.cursorActive && root.focusSection === "hero" && root.selectedIndex === 0
+                  onHovered: function(on) { if (on) root.hoverHero(0) }
+                  onClicked: root.refresh()
+                }
+
+                PanelActionButton {
+                  visible: root.btopAvailable
+                  anchors.verticalCenter: parent.verticalCenter
+                  iconText: "󰨇"
+                  tooltipText: "Open full activity monitor"
+                  foreground: root.foreground
+                  fontFamily: root.fontFamily
+                  fontSize: Style.font.subtitle * 1.5
+                  hasCursor: root.cursorActive && root.focusSection === "hero" && root.selectedIndex === 1
+                  onHovered: function(on) { if (on) root.hoverHero(1) }
+                  onClicked: root.openBtop()
+                }
               }
             }
           }
@@ -257,92 +300,102 @@ Panel {
             wrapMode: Text.WordWrap
           }
 
+          PanelSeparator { width: parent.width }
+
+          // As in Omarchy's power panel: flat sections, a bar under each
+          // reading and its details as dimmed labels with values at the far end.
           Row {
             width: parent.width
-            spacing: Style.space(10)
+            spacing: Style.space(16)
 
-            MetricCard {
+            MetricBlock {
               width: (parent.width - parent.spacing) / 2
               title: "CPU"
               value: root.hasSample ? Math.round(root.snapshot.cpu) + "%" : "—"
-              detail: root.snapshot.temperature >= 0 ? Math.round(root.snapshot.temperature) + "°C" : "Temperature unavailable"
               ratio: root.snapshot.cpu / 100
-              warning: root.health.cpuWarning || root.health.cpuTemperatureWarning
-              critical: root.health.cpuCritical || root.health.cpuTemperatureCritical
+              level: root.health.cpuCritical ? 2 : (root.health.cpuWarning ? 1 : 0)
+              note: root.hasSample ? "" : "Waiting for sample"
+              pairs: root.hasSample ? [
+                { label: "Temperature", value: root.snapshot.temperature >= 0 ? Math.round(root.snapshot.temperature) + "°C" : "—",
+                  level: root.health.cpuTemperatureCritical ? 2 : (root.health.cpuTemperatureWarning ? 1 : 0) },
+                { label: "Logical CPUs", value: String(root.snapshot.cpuCount || "—") }
+              ] : []
             }
 
-            MetricCard {
+            MetricBlock {
               width: (parent.width - parent.spacing) / 2
               title: "MEMORY"
               value: root.hasSample ? Math.round(root.snapshot.memoryPercent) + "%" : "—"
-              detail: root.hasSample
-                ? Model.formatBytes(root.snapshot.memoryUsedBytes) + " / " + Model.formatBytes(root.snapshot.memoryTotalBytes)
-                : "Waiting for sample"
               ratio: root.snapshot.memoryPercent / 100
-              warning: root.health.memoryWarning
-              critical: root.health.memoryCritical
+              level: root.health.memoryCritical ? 2 : (root.health.memoryWarning ? 1 : 0)
+              note: root.hasSample ? "" : "Waiting for sample"
+              pairs: root.hasSample ? [
+                { label: "Used", value: Model.formatBytes(root.snapshot.memoryUsedBytes) },
+                { label: "Total", value: Model.formatBytes(root.snapshot.memoryTotalBytes) }
+              ] : []
             }
           }
 
-          Column {
+          PanelSeparator { width: parent.width }
+
+          GridLayout {
+            id: gpuGrid
+            visible: root.snapshot.gpus.length > 0
             width: parent.width
-            spacing: Style.space(10)
+            columns: root.snapshot.gpus.length === 1 ? 1 : 2
+            columnSpacing: Style.space(16)
+            rowSpacing: Style.space(12)
 
-            GridLayout {
-              id: gpuGrid
-              visible: root.snapshot.gpus.length > 0
-              width: parent.width
-              columns: root.snapshot.gpus.length === 1 ? 1 : 2
-              columnSpacing: Style.space(10)
-              rowSpacing: Style.space(10)
+            Repeater {
+              model: root.displayGpus
 
-              Repeater {
-                model: root.displayGpus
-
-                MetricCard {
-                  required property var modelData
-                  Layout.fillWidth: true
-                  Layout.fillHeight: true
-                  Layout.preferredWidth: (gpuGrid.width - gpuGrid.columnSpacing * (gpuGrid.columns - 1)) / gpuGrid.columns
-                  title: Model.gpuName(modelData)
-                  value: root.gpuCurrent && modelData.usage !== null ? Math.round(modelData.usage) + "%" : "—"
-                  detail: root.gpuCurrent ? Model.gpuDetail(modelData)
-                    : root.gpuSampleState === "loading" ? "Waiting for GPU sample"
-                    : root.gpuSampleState === "error" ? "GPU data unavailable" : "GPU reading out of date"
-                  tooltip: root.gpuCurrent ? Model.gpuTooltip(modelData)
-                    : (root.gpuError !== "" ? root.gpuError : "GPU reading out of date")
-                  ratio: root.gpuCurrent && modelData.usage !== null ? modelData.usage / 100 : 0
-                  warning: root.gpuCurrent && modelData.temperature !== null && modelData.temperature >= Model.THRESHOLDS.gpuTemperature.warning
-                  critical: root.gpuCurrent && modelData.temperature !== null && modelData.temperature >= Model.THRESHOLDS.gpuTemperature.critical
-                }
+              MetricBlock {
+                required property var modelData
+                Layout.fillWidth: true
+                Layout.alignment: Qt.AlignTop
+                Layout.preferredWidth: (gpuGrid.width - gpuGrid.columnSpacing * (gpuGrid.columns - 1)) / gpuGrid.columns
+                title: Model.gpuName(modelData)
+                tooltip: root.gpuCurrent ? Model.gpuTooltip(modelData)
+                  : (root.gpuError !== "" ? root.gpuError : "GPU reading out of date")
+                value: root.gpuCurrent && modelData.usage !== null ? Math.round(modelData.usage) + "%" : "—"
+                ratio: root.gpuCurrent && modelData.usage !== null ? modelData.usage / 100 : 0
+                note: root.gpuCurrent ? Model.gpuNote(modelData)
+                  : root.gpuSampleState === "loading" ? "Waiting for GPU sample"
+                  : root.gpuSampleState === "error" ? "GPU data unavailable" : "GPU reading out of date"
+                pairs: root.gpuCurrent ? Model.gpuPairs(modelData) : []
               }
             }
+          }
 
-            MetricCard {
-              visible: root.snapshot.gpus.length === 0
-              width: parent.width
-              title: "GPU"
-              value: "—"
-              detail: root.gpuCurrent && root.snapshot.gpuScanned ? "No graphics device detected"
-                : root.gpuSampleState === "loading" ? "Waiting for GPU sample"
-                : root.gpuSampleState === "error" ? "GPU data unavailable" : "GPU reading out of date"
-            }
+          MetricBlock {
+            visible: root.snapshot.gpus.length === 0
+            width: parent.width
+            title: "GPU"
+            value: "—"
+            note: root.gpuCurrent && root.snapshot.gpuScanned ? "No graphics device detected"
+              : root.gpuSampleState === "loading" ? "Waiting for GPU sample"
+              : root.gpuSampleState === "error" ? "GPU data unavailable" : "GPU reading out of date"
+          }
 
-            MetricCard {
-              width: parent.width
-              title: "STORAGE"
-              value: root.snapshot.disk && root.snapshot.disk.total > 0
-                ? Math.round(root.snapshot.disk.used * 100 / root.snapshot.disk.total) + "%" : "—"
-              detail: root.snapshot.disk
-                ? (root.snapshot.disk.total > 0
-                    ? Model.formatBytes(root.snapshot.disk.used) + " / " + Model.formatBytes(root.snapshot.disk.total)
-                    : "Capacity unavailable")
-                  + "\nR " + Model.formatBytes(root.snapshot.disk.readRate) + "/s · W " + Model.formatBytes(root.snapshot.disk.writeRate) + "/s"
-                : "Unavailable"
-              ratio: root.snapshot.disk && root.snapshot.disk.total > 0 ? root.snapshot.disk.used / root.snapshot.disk.total : 0
-              warning: root.health.storageWarning
-              critical: root.health.storageCritical
-            }
+          PanelSeparator { width: parent.width }
+
+          MetricBlock {
+            width: parent.width
+            title: "STORAGE"
+            value: root.snapshot.disk && root.snapshot.disk.total > 0
+              ? Math.round(root.snapshot.disk.used * 100 / root.snapshot.disk.total) + "%" : "—"
+            ratio: root.snapshot.disk && root.snapshot.disk.total > 0 ? root.snapshot.disk.used / root.snapshot.disk.total : 0
+            level: root.health.storageCritical ? 2 : (root.health.storageWarning ? 1 : 0)
+            note: !root.snapshot.disk ? "Unavailable"
+              : root.snapshot.disk.total > 0 ? "" : "Capacity unavailable"
+            pairColumns: 2
+            pairs: root.snapshot.disk ? (root.snapshot.disk.total > 0 ? [
+              { label: "Used", value: Model.formatBytes(root.snapshot.disk.used) },
+              { label: "Total", value: Model.formatBytes(root.snapshot.disk.total) }
+            ] : []).concat([
+              { label: "Read", value: Model.formatBytes(root.snapshot.disk.readRate) + "/s" },
+              { label: "Write", value: Model.formatBytes(root.snapshot.disk.writeRate) + "/s" }
+            ]) : []
           }
 
           PanelSeparator { width: parent.width }
@@ -485,58 +538,45 @@ Panel {
               bottomPadding: Style.space(10)
             }
           }
-
-          Button {
-            visible: root.btopAvailable
-            width: parent.width
-            text: "Open full activity monitor"
-            iconText: "󰍛"
-            bordered: true
-            hasCursor: root.cursorActive && root.focusSection === "action"
-            foreground: root.foreground
-            fontFamily: root.fontFamily
-            onHovered: function(hovered) { if (hovered) { root.cursorActive = true; root.focusSection = "action" } }
-            onClicked: root.openBtop()
-          }
         }
       }
     }
   }
 
-  component MetricCard: BorderSurface {
-    id: metricCard
+  function levelColor(level) {
+    return level >= 2 ? root.urgent : (level === 1 ? Commons.Color.warning : root.foreground)
+  }
+
+  // One reading: its name and value on a line, a bar, then an optional note
+  // and its details as label/value pairs.
+  component MetricBlock: Column {
+    id: metricBlock
     property string title: ""
-    property string value: ""
-    property string detail: ""
     property string tooltip: ""
+    property string value: ""
     property real ratio: 0
-    property bool warning: false
-    property bool critical: false
-    readonly property bool alerting: warning || critical
+    // 0 normal, 1 warning, 2 critical.
+    property int level: 0
+    property string note: ""
+    property var pairs: []
+    property int pairColumns: 1
+    readonly property color stateColor: root.levelColor(level)
 
-    implicitHeight: metricContent.implicitHeight + Style.space(20)
-    color: Style.selectedFillFor(root.foreground, Commons.Color.accent)
-    borderSpec: Border.controlSpec("normal", root.foreground, Commons.Color.accent)
-    radius: Style.cornerRadius
+    spacing: Style.space(6)
 
-    Column {
-      id: metricContent
-      anchors.left: parent.left
-      anchors.right: parent.right
-      anchors.verticalCenter: parent.verticalCenter
-      anchors.leftMargin: Style.space(10)
-      anchors.rightMargin: Style.space(10)
-      spacing: Style.space(4)
+    Item {
+      width: parent.width
+      implicitHeight: Math.max(metricTitle.implicitHeight, metricValue.implicitHeight)
 
-      Text {
-        width: parent.width
-        text: title
-        textFormat: Text.PlainText
-        color: Qt.darker(root.foreground, 1.4)
-        font.family: root.fontFamily
-        font.pixelSize: Style.font.caption
-        font.bold: true
+      PanelSectionHeader {
+        id: metricTitle
+        anchors.left: parent.left
+        anchors.verticalCenter: parent.verticalCenter
+        width: Math.min(implicitWidth, Math.max(0, parent.width - metricValue.implicitWidth - Style.space(8)))
         elide: Text.ElideRight
+        text: metricBlock.title
+        foreground: root.foreground
+        fontFamily: root.fontFamily
 
         MouseArea {
           id: metricTitleHover
@@ -546,47 +586,107 @@ Panel {
         }
 
         PanelToolTip {
-          visible: metricCard.tooltip !== "" && metricTitleHover.containsMouse
-          text: metricCard.tooltip
+          visible: metricBlock.tooltip !== "" && metricTitleHover.containsMouse
+          text: metricBlock.tooltip
           panelForeground: root.foreground
           fontFamily: root.fontFamily
         }
       }
 
       Text {
-        text: value
-        color: alerting ? root.urgent : root.foreground
+        id: metricValue
+        anchors.right: parent.right
+        anchors.verticalCenter: parent.verticalCenter
+        text: metricBlock.value
+        textFormat: Text.PlainText
+        color: metricBlock.stateColor
         font.family: root.fontFamily
         font.pixelSize: Style.font.heading
         font.bold: true
       }
+    }
+
+    Rectangle {
+      width: parent.width
+      height: Style.space(6)
+      radius: height / 2
+      color: Qt.rgba(root.foreground.r, root.foreground.g, root.foreground.b, 0.12)
 
       Rectangle {
-        width: parent.width
-        height: Math.max(Style.space(4), 3)
-        radius: height / 2
-        color: Style.hoverFillFor(root.foreground, Commons.Color.accent)
+        width: parent.width * Math.max(0, Math.min(1, metricBlock.ratio))
+        height: parent.height
+        radius: parent.radius
+        color: metricBlock.stateColor
+        Behavior on width { NumberAnimation { duration: Style.duration(180); easing.type: Easing.OutCubic } }
+      }
+    }
 
-        Rectangle {
-          width: parent.width * Math.max(0, Math.min(1, ratio))
-          height: parent.height
-          radius: parent.radius
-          color: alerting ? root.urgent : root.foreground
-          Behavior on width { NumberAnimation { duration: Style.duration(180); easing.type: Easing.OutCubic } }
+    Text {
+      visible: metricBlock.note !== ""
+      width: parent.width
+      text: metricBlock.note
+      textFormat: Text.PlainText
+      color: root.foreground
+      opacity: 0.6
+      font.family: root.fontFamily
+      font.pixelSize: Style.font.bodySmall
+      elide: Text.ElideRight
+    }
+
+    Grid {
+      id: pairGrid
+      visible: metricBlock.pairs.length > 0
+      width: parent.width
+      columns: metricBlock.pairColumns
+      columnSpacing: Style.space(16)
+      rowSpacing: Style.space(2)
+
+      Repeater {
+        model: metricBlock.pairs
+
+        InfoPair {
+          required property var modelData
+          width: (pairGrid.width - pairGrid.columnSpacing * (pairGrid.columns - 1)) / pairGrid.columns
+          label: modelData.label
+          value: modelData.value
+          valueColor: root.levelColor(modelData.level || 0)
         }
       }
+    }
+  }
 
-      Text {
-        width: parent.width
-        text: detail
-        textFormat: Text.PlainText
-        color: Qt.darker(root.foreground, 1.35)
-        font.family: root.fontFamily
-        font.pixelSize: Style.font.caption
-        wrapMode: Text.WordWrap
-        maximumLineCount: 2
-        elide: Text.ElideRight
-      }
+  // A detail as Omarchy's panels show one: the label dimmed, the value at the
+  // far end in the full foreground.
+  component InfoPair: Item {
+    property string label: ""
+    property string value: ""
+    property color valueColor: root.foreground
+
+    implicitHeight: Math.max(pairLabel.implicitHeight, pairValue.implicitHeight)
+
+    Text {
+      id: pairLabel
+      anchors.left: parent.left
+      anchors.verticalCenter: parent.verticalCenter
+      width: Math.max(0, parent.width - pairValue.implicitWidth - Style.space(8))
+      text: parent.label
+      textFormat: Text.PlainText
+      color: root.foreground
+      opacity: 0.6
+      font.family: root.fontFamily
+      font.pixelSize: Style.font.bodySmall
+      elide: Text.ElideRight
+    }
+
+    Text {
+      id: pairValue
+      anchors.right: parent.right
+      anchors.verticalCenter: parent.verticalCenter
+      text: parent.value
+      textFormat: Text.PlainText
+      color: parent.valueColor
+      font.family: root.fontFamily
+      font.pixelSize: Style.font.bodySmall
     }
   }
 

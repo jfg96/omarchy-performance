@@ -22,7 +22,8 @@ and uses Linux `/proc` and `/sys` interfaces directly where practical.
 - Activity from visible DRM clients on Intel and other GPUs when the driver exposes it
 - Top five processes by CPU or memory
 - Process CPU shown as both total system share and logical-CPU equivalents (`CPU×`)
-- Keyboard and mouse navigation
+- Keyboard and mouse navigation, with refresh and `btop` as quick actions in the
+  panel header, as Omarchy's own panels place theirs
 - Optional one-click launch of `btop`
 - Adaptive polling: lightweight while closed, fuller sampling while open
 
@@ -32,7 +33,7 @@ and uses Linux `/proc` and `/sys` interfaces directly where practical.
 - Bash
 - GNU awk (`gawk`)
 - Standard Linux procfs/sysfs utilities (`df`, `findmnt`, `getconf`, `readlink`, `timeout`)
-- Optional: `btop` and `omarchy-launch-or-focus-tui` for the action button
+- Optional: `btop` and `omarchy-launch-or-focus-tui` for the activity monitor action
 - Optional: `nvidia-smi` for NVIDIA telemetry
 - Optional: the `hwdata` PCI ID database for GPU names
 - Readable DRM `fdinfo` counters for activity from visible GPU clients
@@ -79,10 +80,10 @@ PCI ID database; a generic vendor name is used when neither is available.
 A dedicated GPU that the kernel has powered down (runtime-suspended) is shown
 as **Sleeping to save power** at 0% without being queried. Asking `nvidia-smi`,
 `lspci` or `amdgpu` counters would wake it, which takes seconds, cannot be
-interrupted and keeps it awake while the panel is open. The card shows full
+interrupted and keeps it awake while the panel is open. The GPU shows full
 telemetry again once something else wakes the GPU. The first valid DRM sample with readable clients
 schedules one warm-up sample 400 ms later, using actual elapsed time for rates.
-Cards show **Calculating activity…** until that sample arrives. Activity failure
+A GPU shows **Calculating activity…** until that sample arrives. Activity failure
 leaves device telemetry intact. Neither GPU path polls while closed; closing
 cancels warm-up, and reopening after a long pause starts fresh counters.
 CPU usage, process CPU and disk read/write
@@ -90,20 +91,28 @@ rates need two system samples, so they initially show zero.
 Process memory is current RSS; memory and storage figures describe the most
 recent sample, not an average.
 
-Each detected GPU gets its own card: one card spans the panel, while two or more
+The panel follows Omarchy's own panels: flat sections separated by rules, each
+reading with its value, a bar and its details as dimmed labels with values at
+the far end. Values turn the theme's warning colour past a warning threshold and
+its urgent colour past a critical one; a temperature is marked on its own value.
+
+Each detected GPU gets its own section: one spans the panel, while two or more
 form a two-column grid. NVIDIA and AMD report device utilization when their
-driver makes it available. A card marked **Visible app activity** reports the
+driver makes it available. A GPU marked **Visible app activity** reports the
 busiest engine measured across readable DRM clients over two samples.
 It can miss work from clients this user cannot read and is not a device-wide
 utilization percentage. Integrated GPUs may have no dedicated VRAM figure, and
-some drivers expose no separate GPU temperature. Missing measurements show as
-unavailable rather than zero.
+some drivers expose no separate GPU temperature. Missing measurements are left
+out or shown as —, never as zero.
 
-Cards use concise display names while keeping the driver's raw names internally.
-NVIDIA and AMD cards appear before Intel cards, with PCI addresses providing a
+GPUs use concise display names while keeping the driver's raw names internally.
+NVIDIA and AMD GPUs appear before Intel GPUs, with PCI addresses providing a
 stable order within each group. Hover over a GPU name for the utilization source.
-`btop` is optional: the full monitor action appears only when it and Omarchy's
-TUI launcher are available.
+The header holds two quick actions: refresh now, and open `btop`. Arrow keys
+move a visible cursor from the header to the sort order and the process list;
+Enter or Space acts only once the cursor is visible. `btop` is optional: its
+action appears, and a process row opens it, only when it and Omarchy's TUI
+launcher are available.
 
 The driver interfaces behind these readings are documented by the Linux kernel:
 [AMDGPU utilization and sensors](https://docs.kernel.org/gpu/amdgpu/thermal.html),
@@ -125,11 +134,11 @@ sample succeeds. Readings also become out of date after several missed samples.
 - **No CPU temperature:** The CPU's `hwmon` driver may not expose a supported
   package temperature sensor. Performance leaves the value unavailable.
 - **GPU shown with unavailable values:** GPU collection runs only while the
-  panel is open. Check `./collect-gpu.sh` in the plugin directory. A card that
+  panel is open. Check `./collect-gpu.sh` in the plugin directory. A GPU that
   says **Sleeping to save power** is powered down, not failing. NVIDIA needs
   a working `nvidia-smi`; AMD needs readable `amdgpu` sysfs counters. Intel
   activity needs readable DRM client counters and two activity samples; run
-  `./collect-gpu-activity.sh` to inspect them. A card can
+  `./collect-gpu-activity.sh` to inspect them. A GPU can
   still appear when its driver does not expose one of these measurements.
 - **Performance service is not loaded:** The bar widget reads its data from
   the plugin's `service` entry point, `Service.qml`. Run
@@ -151,6 +160,7 @@ node tests/collector.test.js
 node tests/gpu.test.js
 node tests/gpu-lifecycle.test.js
 node tests/service.test.js
+node tests/panel.test.js
 qmllint Service.qml Panel.qml
 ```
 
