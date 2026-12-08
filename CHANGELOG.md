@@ -1,7 +1,19 @@
 # Changelog
 
-## Unreleased
+## 1.2.0
 
+- Collect once per session instead of once per monitor. Every bar shares the
+  same readings, the `oma.performance` IPC target is registered once, and the
+  faster sampling continues while a panel is open on any monitor.
+- Align the panel with Omarchy's own panels. Refresh and the full activity
+  monitor are icons in the header, as the network panel shows its quick
+  actions, replacing the button at the bottom. Readings are flat sections
+  instead of bordered cards, each with a bar and its details as dimmed labels
+  with values at the far end, as the power panel shows them. The CPU section
+  adds the logical CPU count.
+- Draw warnings in the theme's warning colour and keep the urgent colour for
+  critical readings. A hot CPU or GPU is marked on its temperature instead of
+  on its load.
 - Sample without starting a process while the panel is closed. The shell reads
   `/proc`, the CPU temperature sensor and the root disk's counters itself, and
   runs the collector once a minute instead of every 8 seconds. Processes are
@@ -15,18 +27,6 @@
   many it stands for, with the app's name and icon when it has a desktop entry.
 - Declare the settings so Omarchy's bar editor shows them: sort order, how many
   applications to list (3 to 10) and whether to add up processes by name.
-- Collect once per session instead of once per monitor. Every bar shares the
-  same readings, the `oma.performance` IPC target is registered once, and the
-  faster sampling continues while a panel is open on any monitor.
-- Align the panel with Omarchy's own panels. Refresh and the full activity
-  monitor are icons in the header, as the network panel shows its quick
-  actions, replacing the button at the bottom. Readings are flat sections
-  instead of bordered cards, each with a bar and its details as dimmed labels
-  with values at the far end, as the power panel shows them. The CPU section
-  adds the logical CPU count.
-- Draw warnings in the theme's warning colour and keep the urgent colour for
-  critical readings. A hot CPU or GPU is marked on its temperature instead of
-  on its load.
 
 ## 1.1.6
 
