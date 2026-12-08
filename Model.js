@@ -24,7 +24,7 @@ function clamp(value, low, high) {
 }
 
 function parse(raw) {
-  var result = { system: {}, disk: null, gpus: [], gpuClients: [], gpuScanned: false, processes: [], validSystem: false }
+  var result = { system: {}, disk: null, gpus: [], gpuClients: [], gpuScanned: false, processes: [], validSystem: false, full: false, paths: null }
   var gpuClientIndex = {}
   var lines = String(raw || "").split("\n")
   for (var i = 0; i < lines.length; i++) {
@@ -43,6 +43,9 @@ function parse(raw) {
         && isFinite(Number(parts[6]))
         && isFinite(Number(parts[7])) && Number(parts[7]) >= 1
         && isFinite(Number(parts[8])) && Number(parts[8]) >= 1
+    } else if (parts[0] === "PATHS") {
+      result.full = true
+      result.paths = { temperature: parts[1] || "", blockStat: parts[2] || "" }
     } else if (parts[0] === "DISK") {
       result.disk = {
         mount: parts[1], total: number(parts[2]), used: number(parts[3]), available: number(parts[4]),
@@ -201,10 +204,15 @@ function buildSnapshot(raw, previous) {
     current.disk.writeRate = oldDisk && sampleSeconds > 0
       ? Math.max(0, current.disk.writeSectors - oldDisk.writeSectors) * 512 / sampleSeconds : 0
   }
+  // A light sample carries no processes. Process CPU is measured against the
+  // last sample that had them, over the CPU time that has passed since.
+  var base = processBase(previous)
+  current.processBase = current.processes.length > 0 ? null : base
+  var processTotalDelta = base ? system.total - base.total : 0
   var previousProcesses = {}
-  if (previous && previous.processes) {
-    for (var p = 0; p < previous.processes.length; p++) {
-      var previousProcess = previous.processes[p]
+  if (base) {
+    for (var p = 0; p < base.processes.length; p++) {
+      var previousProcess = base.processes[p]
       previousProcesses[previousProcess.pid] = previousProcess
     }
   }
@@ -214,7 +222,7 @@ function buildSnapshot(raw, previous) {
     var oldProcess = previousProcesses[proc.pid]
     var sameInstance = oldProcess && oldProcess.starttime === proc.starttime
     var procDelta = sameInstance ? Math.max(0, proc.ticks - oldProcess.ticks) : 0
-    var procCpu = totalDelta > 0 ? clamp(procDelta * system.cpuCount * 100 / totalDelta, 0, system.cpuCount * 100) : 0
+    var procCpu = processTotalDelta > 0 ? clamp(procDelta * system.cpuCount * 100 / processTotalDelta, 0, system.cpuCount * 100) : 0
     rows.push({
       pid: proc.pid, name: proc.name,
       cpu: procCpu,
@@ -237,8 +245,56 @@ function buildSnapshot(raw, previous) {
     disk: current.disk,
     gpus: deriveGpus(current, previous, sampleSeconds),
     gpuScanned: current.gpuScanned,
-    processes: rows
+    processes: rows,
+    hasProcesses: current.processes.length > 0
   }
+}
+
+function processBase(raw) {
+  if (!raw) return null
+  if (raw.processes && raw.processes.length > 0) return { processes: raw.processes, total: raw.system.total }
+  return raw.processBase || null
+}
+
+// Builds the collector's SYSTEM and DISK records from files the shell read
+// itself, so a closed panel samples without starting a process. Disk capacity
+// and the page size come from the last full sample; the rest is read now.
+function lightSample(stat, meminfo, uptime, temperature, blockStat, cached) {
+  var total = 0, idle = 0, cpuCount = 0, found = false
+  var statLines = String(stat || "").split("\n")
+  for (var i = 0; i < statLines.length; i++) {
+    var fields = statLines[i].trim().split(/\s+/)
+    if (fields[0] === "cpu") {
+      for (var f = 1; f <= 8; f++) total += number(fields[f])
+      idle = number(fields[4]) + number(fields[5])
+      found = true
+    } else if (/^cpu[0-9]+$/.test(fields[0])) {
+      cpuCount++
+    }
+  }
+  var memTotal = 0, memAvailable = 0
+  var memLines = String(meminfo || "").split("\n")
+  for (var m = 0; m < memLines.length; m++) {
+    var mem = memLines[m].trim().split(/\s+/)
+    if (mem[0] === "MemTotal:") memTotal = number(mem[1])
+    else if (mem[0] === "MemAvailable:") memAvailable = number(mem[1])
+  }
+  if (!found || memTotal <= 0) return ""
+  var up = number(String(uptime || "").trim().split(/\s+/)[0])
+  var temp = Math.round(number(String(temperature || "").trim()))
+  if (temp < 1000 || temp > 125000) temp = 0
+  var lines = ["SYSTEM\t" + [total, idle, memTotal, memAvailable, up, temp,
+    Math.max(1, cpuCount), cached && cached.pageSize ? cached.pageSize : 4096].join("\t")]
+  if (cached && cached.disk) {
+    // Without readable counters keep the full sample's, so neither this
+    // sample nor the next full one reports a jump that never happened.
+    var sectors = String(blockStat || "").trim().split(/\s+/)
+    var readable = sectors.length > 6
+    lines.push("DISK\t" + [cached.disk.mount, cached.disk.total, cached.disk.used, cached.disk.available,
+      readable ? number(sectors[2]) : cached.disk.readSectors,
+      readable ? number(sectors[6]) : cached.disk.writeSectors].join("\t"))
+  }
+  return lines.join("\n")
 }
 
 // Keep the last reading visible after a failure, but never present it as live.

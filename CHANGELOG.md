@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Sample without starting a process while the panel is closed. The shell reads
+  `/proc`, the CPU temperature sensor and the root disk's counters itself, and
+  runs the collector once a minute instead of every 8 seconds. Processes are
+  read only by the full collector.
 - Collect once per session instead of once per monitor. Every bar shares the
   same readings, the `oma.performance` IPC target is registered once, and the
   faster sampling continues while a panel is open on any monitor.

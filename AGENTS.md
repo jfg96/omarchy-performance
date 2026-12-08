@@ -22,7 +22,11 @@ automated checks.
   values. It is a QML library; Node tests evaluate the same source after
   removing the QML-only `.pragma library` directive.
 - `collect.sh` reads CPU, memory, root storage and processes from Linux
-  interfaces. It must not wait for GPU collection.
+  interfaces. It must not wait for GPU collection. Its `PATHS` record names the
+  temperature input and block `stat` file it read: between its once-a-minute
+  runs, a closed panel builds the same `SYSTEM` and `DISK` records with
+  `Model.lightSample` from `FileView` reads, without a subprocess. Keep the two
+  producers in sync.
 - `collect-gpu.sh` discovers PCI DRM cards, reads driver telemetry and emits
   `GPU_SCAN` and `GPU2` records. `collect-gpu-activity.sh` emits
   `GPU_ACTIVITY` and `GPUCLIENT` records independently. The model derives client

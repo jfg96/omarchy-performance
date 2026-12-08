@@ -7,7 +7,7 @@ const vm = require("node:vm")
 // source after removing only that directive, without adding test-only exports.
 const source = fs.readFileSync(path.join(__dirname, "..", "Model.js"), "utf8")
 const model = vm.runInNewContext(source.replace(/^\.pragma library\s*\n/, "") +
-  "\n({ buildSnapshot, buildGpuSnapshot, sampleState, topProcesses, gpuNote, gpuPairs, gpuName, gpuTooltip, keepGpuNames, orderGpus, status })")
+  "\n({ buildSnapshot, lightSample, buildGpuSnapshot, sampleState, topProcesses, gpuNote, gpuPairs, gpuName, gpuTooltip, keepGpuNames, orderGpus, status })")
 
 function sample(total, idle, uptime, processes = [], diskRead = 0) {
   return [
@@ -167,5 +167,28 @@ const removed = model.buildSnapshot(sample(1200, 800, 14) +
   "\nGPU2\t0000:00:02.0\tIntel\tIntel GPU\t-\t-\t-\t-" +
   "\nGPUCLIENT\t0000:00:02.0\t4\trender\t5000000000\t1", multiSecond.raw)
 assert.equal(removed.gpus[0].usage, null, "disappeared and new clients provide no comparable delta")
+
+// A closed panel reads /proc itself between full samples.
+const stat = "cpu  100 5 50 800 20 3 2 1 0 0\ncpu0 50 2 25 400 10 1 1 0 0 0\ncpu1 50 3 25 400 10 2 1 1 0 0\nintr 1"
+const meminfo = "MemTotal:       1000 kB\nMemFree:         100 kB\nMemAvailable:    600 kB\n"
+const cache = { pageSize: 4096, disk: { mount: "/", total: 10000, used: 2000, available: 8000, readSectors: 70, writeSectors: 80 } }
+const light = model.lightSample(stat, meminfo, "500.25 900.00\n", "51000\n",
+  "1 2 300 4 5 6 400 8 9 10 11", cache)
+assert.equal(light, "SYSTEM\t981\t820\t1000\t600\t500.25\t51000\t2\t4096\nDISK\t/\t10000\t2000\t8000\t300\t400")
+assert.ok(model.buildSnapshot(light, null), "a light sample is a valid system sample")
+assert.match(model.lightSample(stat, meminfo, "1", "", "", cache), /\t0\t2\t4096\nDISK\t\/\t10000\t2000\t8000\t70\t80$/,
+  "unreadable disk counters keep the full sample's instead of dropping to zero")
+assert.equal(model.lightSample(stat, meminfo, "1", "999999", "", null).split("\t")[6], "0",
+  "an implausible temperature is unavailable, and no disk record is invented without capacity")
+assert.equal(model.lightSample("", meminfo, "1", "", "", cache), "", "no CPU line is no sample")
+
+// Process CPU after light samples is measured against the last full one.
+const fullA = model.buildSnapshot(sample(1000, 700, 10, [{ pid: 7, name: "busy", ticks: 100, start: "1", rss: 1 }]), null)
+const between = model.buildSnapshot(sample(1100, 750, 12), fullA.raw)
+assert.equal(between.hasProcesses, false)
+assert.equal(between.processes.length, 0)
+const fullB = model.buildSnapshot(sample(1200, 800, 14, [{ pid: 7, name: "busy", ticks: 150, start: "1", rss: 1 }]), between.raw)
+assert.equal(fullB.hasProcesses, true)
+assert.equal(fullB.processes[0].cpuTotalPercent, 25, "50 of 200 ticks since the last full sample")
 
 console.log("Model tests passed")

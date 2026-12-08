@@ -79,4 +79,31 @@ vm.runInContext(syncOpenState, orphan)
 orphan.syncOpenState()
 assert.equal(orphan.viewRegistered, false, 'a widget without a service stays unregistered')
 
+// A closed panel samples /proc itself; the collector runs while a popup is
+// open, before the first full sample and once the last one is a minute old.
+const refreshSystem = service.match(/^  function refreshSystem\([^]*?^  }/m)[0]
+let clock = 100000
+const sampler = vm.createContext({ Date: { now: () => clock }, systemCollector: { running: false },
+  systemRefreshPending: false, anyViewOpen: false, lightCache: null, lastFullSampleAt: 0,
+  fullSampleIntervalMs: 60000, light: 0 })
+sampler.sampleLight = () => { sampler.light++ }
+vm.runInContext(refreshSystem, sampler)
+sampler.refreshSystem()
+assert.equal(sampler.systemCollector.running, true, 'the first sample is a full one')
+sampler.systemCollector.running = false
+sampler.lightCache = {}
+sampler.lastFullSampleAt = clock
+clock += 8000
+sampler.refreshSystem()
+assert.deepEqual([sampler.systemCollector.running, sampler.light], [false, 1], 'closed ticks start no process')
+clock += 52000
+sampler.refreshSystem()
+assert.equal(sampler.systemCollector.running, true, 'a minute later the collector runs again')
+sampler.systemCollector.running = false
+sampler.lastFullSampleAt = clock
+sampler.anyViewOpen = true
+sampler.refreshSystem()
+assert.equal(sampler.systemCollector.running, true, 'an open popup always gets full samples')
+assert.equal(sampler.light, 1)
+
 console.log('Service tests passed')

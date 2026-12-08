@@ -528,8 +528,10 @@ Panel {
             Text {
               visible: root.topProcesses.length === 0
               width: parent.width
-              text: root.sampleState === "current" ? "No processes found"
-                : root.sampleState === "loading" ? "Collecting process activity…" : "Process list out of date"
+              // A current sample without processes is a light one, taken
+              // while every popup was closed; the full one follows at once.
+              text: root.sampleState === "current" || root.sampleState === "loading"
+                ? "Collecting process activity…" : "Process list out of date"
               color: Qt.darker(root.foreground, 1.4)
               font.family: root.fontFamily
               font.pixelSize: Style.font.bodySmall

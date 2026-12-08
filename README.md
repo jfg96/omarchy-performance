@@ -65,8 +65,13 @@ equivalent of two logical CPUs fully utilized.
 
 ## Sampling and reading the panel
 
-Performance reads CPU, memory, storage and processes through `collect.sh` every
-8 seconds with the panel closed and every 1.5 seconds while it is open. A
+Performance samples CPU, memory, storage and processes every 8 seconds with the
+panel closed and every 1.5 seconds while it is open. While it is open, each
+sample runs `collect.sh`. While it is closed, the shell reads `/proc`, the CPU
+temperature sensor and the root disk's counters itself, without starting a
+process; `collect.sh` still runs once a minute to refresh disk capacity, find
+the sensor and disk again and keep a process baseline, so the list has CPU
+figures as soon as the panel opens. A
 pair of independent GPU collectors starts immediately on open and then every
 4 seconds. Collection runs once per session, not once per monitor: every bar
 shares the same readings, and the faster sampling continues while a panel is
